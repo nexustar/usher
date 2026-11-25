@@ -316,13 +316,13 @@ function wireUpload(sessionID, promptEl, notify) {
 // id immediately and streams to broker subscribers), then hash-routes to
 // the freshly-created session's detail page.
 
-// opts: {cwd} prefills the directory, {agent} preselects a configured agent.
+// opts: {cwd} prefills the directory, {agent} preselects an agent over default.
 // Both deep-link (#/new/<cwd>, #/new/agent/<name>); the config menu keeps the
 // hash in sync as the choice changes, so refresh and share land on the same
 // starting point.
 export async function showNewSession(opts = {}) {
   const prefillCwd = opts.cwd;
-  let agentName = opts.agent || '';
+  let agentName = opts.agent || 'default';
   clearListInterval();
   setCurrentDetailId(null);
   setCurrentDraftKey(null); // not draft-managed; don't clobber a session draft
@@ -404,7 +404,6 @@ export async function showNewSession(opts = {}) {
   let effort = ''; // '' leaves it to the model
   let approvalCatalogs = {};
   let approval = ''; // '' asks
-  let defaultAgent = null;
   let expanded = ''; // config-menu section currently unfolded: 'backend' | 'model' | 'effort' | ''
 
   // Same control as the session view's, driven locally — no id to POST to yet.
@@ -446,9 +445,14 @@ export async function showNewSession(opts = {}) {
 
   // The agent name, or [backend] model effort. The backend is its own span so
   // CSS can drop it on the narrowest phones.
+  // Backend, model and effort as the picked agent set them.
+  let applied = '';
+  const runs = () => [backend, model, effort].join('\n');
   const updateConfigLabel = () => {
     configBtn.parentElement.dataset.backend = backend || 'claude';
-    configBtn.innerHTML = agentName ? `<span class="picker-model">${esc(agentName)}</span>`
+    // Named agents show their name until edited; the menu's check still marks them.
+    const asName = agentName && agentName !== 'default' && runs() === applied;
+    configBtn.innerHTML = asName ? `<span class="picker-model">${esc(agentName)}</span>`
       : `<span class="picker-backend">[${esc(displayName(backendChoices(), backend))}]</span>` +
         `<span class="picker-model">${esc(displayName(modelChoices(), model))}</span>` +
         (effort ? `<span class="picker-effort">${esc(effort)}</span>` : '');
@@ -459,27 +463,15 @@ export async function showNewSession(opts = {}) {
     const m = catalogModel(modelCatalogs[backend], model);
     return m && (m.thinking_levels || []).includes(effort) ? effort : '';
   };
-  // Custom starts from the default agent (Settings → Agents).
-  const useDefaults = () => {
-    const d = defaultAgent || {};
-    backend = backends.includes(d.backend) ? d.backend : (backends[0] || 'claude');
-    const own = d.backend === backend;
-    model = own && d.model ? d.model : 'default';
-    effort = own ? (d.effort || '') : '';
-    approval = d.approval || '';
-    if (!cwdEl.value && d.cwd) cwdEl.value = d.cwd;
-    updateApproval();
-    updateConfigLabel();
-  };
-
   // The agent fills the fields it has an opinion about; they stay editable, so
   // anything changed afterwards is sent as an override.
-  const applyAgent = profile => {
-    if (profile.cwd) cwdEl.value = profile.cwd;
-    if (profile.backend) backend = profile.backend;
+  const applyAgent = (profile, keepCwd = false) => {
+    if (profile.cwd && !(keepCwd && cwdEl.value)) cwdEl.value = profile.cwd;
+    if (profile.backend && backends.includes(profile.backend)) backend = profile.backend;
     model = profile.model || 'default';
     effort = profile.effort || '';
     approval = profile.approval || '';
+    applied = runs();
     updateApproval();
     updateConfigLabel();
   };
@@ -487,11 +479,12 @@ export async function showNewSession(opts = {}) {
   // The hash mirrors the choice via replaceState — refresh and share land on
   // the same starting point — rather than by navigating, which would re-enter
   // the view and wipe the typed message.
-  const selectAgent = profile => {
-    agentName = profile ? profile.name : '';
-    if (profile) applyAgent(profile); else useDefaults();
-    subtitle.textContent = profile ? 'new session · ' + profile.name : 'new session';
-    history.replaceState(null, '', profile ? '#/new/agent/' + encodeURIComponent(profile.name) : '#/new');
+  const selectAgent = (profile, keepCwd = false) => {
+    agentName = profile.name;
+    applyAgent(profile, keepCwd);
+    const named = profile.name !== 'default';
+    subtitle.textContent = named ? 'new session · ' + profile.name : 'new session';
+    history.replaceState(null, '', named ? '#/new/agent/' + encodeURIComponent(profile.name) : '#/new');
   };
 
   // One popover holds the whole config: agents as directly-clickable rows (the
@@ -501,9 +494,9 @@ export async function showNewSession(opts = {}) {
   const renderConfigMenu = () => {
     const check = on => `<span class="config-check">${on ? icon('check') : ''}</span>`;
     const agentRows = agentProfiles.length
-      ? [{id: '', label: 'custom'}, ...agentProfiles.map(p => ({id: p.name, label: p.name}))].map(a =>
-          `<button type="button" class="config-row" data-agent="${esc(a.id)}">` +
-          `<span>${esc(a.label)}</span>${check(a.id === agentName)}</button>`
+      ? agentProfiles.map(a =>
+          `<button type="button" class="config-row" data-agent="${esc(a.name)}">` +
+          `<span>${esc(a.name)}</span>${check(a.name === agentName)}</button>`
         ).join('') + '<div class="config-sep"></div>'
       : '';
     const fold = (name, choices, selectedID) =>
@@ -580,22 +573,25 @@ export async function showNewSession(opts = {}) {
     backends = (models && models.backends) || ['claude'];
     modelCatalogs = (models && models.models) || {};
     approvalCatalogs = (models && models.approvals) || {};
-    const all = (agents && agents.agents) || [];
-    defaultAgent = all.find(a => a.name === 'default') || null;
-    useDefaults();
-
-    // The default agent is offered once it says something "custom" does not.
-    agentProfiles = all.filter(a => !a.builtin);
-    if (agentName && !agentProfiles.some(a => a.name === agentName)) {
-      // Stale link (agent renamed or deleted): fall back to a custom session
-      // rather than letting submit fail on a name the server won't resolve.
-      errEl.textContent = `agent "${agentName}" is not configured; starting a custom session`;
+    // The list always holds the default agent, built in or saved.
+    agentProfiles = (agents && agents.agents) || [];
+    let profile = agentProfiles.find(a => a.name === agentName);
+    if (!profile && agentName !== 'default') {
+      // Stale link (agent renamed or deleted): fall back rather than fail on submit.
+      errEl.textContent = `agent "${agentName}" is not configured; starting from default`;
       errEl.style.display = '';
-      agentName = '';
-      history.replaceState(null, '', '#/new');
+      profile = agentProfiles.find(a => a.name === 'default');
     }
-    const profile = agentProfiles.find(a => a.name === agentName);
-    if (profile) selectAgent(profile);
+    if (profile) {
+      selectAgent(profile, true);
+    } else {
+      // The agents failed to load: the server still starts from the default.
+      agentName = '';
+      backend = backends[0] || 'claude';
+      model = 'default';
+      updateApproval();
+      updateConfigLabel();
+    }
   });
 
   const submit = async () => {
@@ -611,7 +607,7 @@ export async function showNewSession(opts = {}) {
         initial_message: promptEl.value,
       };
       // Omitted values inherit from the server-side profile; edited ones are
-      // explicit overrides. Custom always sends all three.
+      // explicit overrides; without a profile all are sent.
       if (!profile || cwdEl.value.trim() !== (profile.cwd || '')) request.cwd = cwdEl.value.trim();
       if (!profile || backend !== (profile.backend || '')) request.backend = backend;
       if (!profile || model !== (profile.model || '')) request.model = model;

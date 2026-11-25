@@ -34,9 +34,9 @@ type Profile struct {
 	Builtin bool `json:"builtin,omitempty"`
 }
 
-// DefaultName is the agent a request that names no agent, backend or model is
-// created from. It always exists: until one is stored, it is the instance's
-// default backend with that backend's default model.
+// DefaultName is the agent a request that names no agent is created from. It
+// always exists: until one is stored, it is the instance's default backend
+// with that backend's default model.
 const DefaultName = "default"
 
 type fileFormat struct {
@@ -311,9 +311,9 @@ func writeFile(path string, profiles []Profile) error {
 }
 
 // Resolve turns one create request into session options: non-empty request
-// fields override the named agent's defaults. A request that names no agent,
-// backend or model is created from the default agent; one that names a backend
-// or model without an agent passes through unchanged. Overriding the backend
+// fields override the named agent's defaults. A request that names no agent is
+// created from the default agent, so it keeps that agent's prompt and approval
+// whatever backend or model it picks. Overriding the backend
 // drops the agent's model, effort and flags; overriding the model drops its
 // effort. The "default" model and effort sentinels are normalized last, so they
 // still beat a configured profile value on its way to the backend default.
@@ -321,7 +321,7 @@ func writeFile(path string, profiles []Profile) error {
 func (s *Store) Resolve(name, cwd, backend, model, effort string) (core.CreateOptions, error) {
 	var p Profile
 	name = strings.TrimSpace(name)
-	if name == "" && backend == "" && model == "" && s != nil {
+	if name == "" && s != nil {
 		name = DefaultName
 	}
 	if name != "" {

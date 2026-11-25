@@ -140,11 +140,28 @@ func TestResolveUnknown(t *testing.T) {
 	}
 }
 
-func TestResolveWithoutAgentPassesRequestThrough(t *testing.T) {
-	got, err := New(nil).Resolve("", "/w", "codex", "gpt-test", "")
-	want := core.CreateOptions{Backend: "codex", Cwd: "/w", Model: "gpt-test"}
+// A request without an agent starts from default; another backend drops only backend-bound fields.
+func TestResolveWithoutAgentUsesDefault(t *testing.T) {
+	store := New([]Profile{{
+		Name: DefaultName, Backend: "claude", Model: "opus", Effort: "high",
+		AppendSystemPrompt: "Be brief.", ExtraArgs: []string{"--x"}, Approval: core.ApprovalAuto,
+	}})
+	got, err := store.Resolve("", "/w", "codex", "gpt-test", "")
+	want := core.CreateOptions{
+		Backend: "codex", Cwd: "/w", Model: "gpt-test",
+		AppendSystemPrompt: "Be brief.", Approval: core.ApprovalAuto,
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Resolve = %+v, %v, want %+v", got, err, want)
+	}
+	got, err = store.Resolve("", "", "claude", "sonnet", "")
+	if err != nil || got.AppendSystemPrompt != "Be brief." || !reflect.DeepEqual(got.ExtraArgs, []string{"--x"}) || got.Effort != "" {
+		t.Fatalf("same backend Resolve = %+v, %v; want prompt and flags kept, effort dropped", got, err)
+	}
+	// The built-in default has nothing to add.
+	got, err = New(nil).Resolve("", "/w", "codex", "gpt-test", "")
+	if err != nil || !reflect.DeepEqual(got, core.CreateOptions{Backend: "codex", Cwd: "/w", Model: "gpt-test"}) {
+		t.Fatalf("built-in Resolve = %+v, %v", got, err)
 	}
 }
 
@@ -308,8 +325,7 @@ func TestDefaultAgent(t *testing.T) {
 		t.Fatal("the built-in default was deleted")
 	}
 
-	// Saving it stores it; its prompt then reaches every unnamed request, but
-	// not one that names a backend or a model.
+	// Saving it stores it; its prompt then reaches every unnamed request.
 	saved, err := store.Update(DefaultName, Profile{Backend: "pi", Model: "luna", AppendSystemPrompt: "be brief"})
 	if err != nil || saved.Builtin {
 		t.Fatalf("Update = %+v, %v", saved, err)
@@ -321,10 +337,16 @@ func TestDefaultAgent(t *testing.T) {
 	if want := (core.CreateOptions{Backend: "pi", Model: "luna", AppendSystemPrompt: "be brief"}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Resolve = %+v, want %+v", got, want)
 	}
-	for _, req := range [][2]string{{"claude", ""}, {"", "opus"}} {
-		got, _ := store.Resolve("", "", req[0], req[1], "")
-		if want := (core.CreateOptions{Backend: req[0], Model: req[1]}); !reflect.DeepEqual(got, want) {
-			t.Fatalf("Resolve(%v) = %+v, want %+v", req, got, want)
+	for _, c := range []struct {
+		backend, model string
+		want           core.CreateOptions
+	}{
+		{"claude", "", core.CreateOptions{Backend: "claude", AppendSystemPrompt: "be brief"}},
+		{"", "opus", core.CreateOptions{Backend: "pi", Model: "opus", AppendSystemPrompt: "be brief"}},
+	} {
+		got, _ := store.Resolve("", "", c.backend, c.model, "")
+		if !reflect.DeepEqual(got, c.want) {
+			t.Fatalf("Resolve(%q, %q) = %+v, want %+v", c.backend, c.model, got, c.want)
 		}
 	}
 	reloaded, err := Load(path)

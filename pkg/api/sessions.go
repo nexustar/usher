@@ -104,9 +104,8 @@ func (s *Server) WriteCreated(w http.ResponseWriter, r *http.Request, id string)
 	WriteJSON(w, http.StatusCreated, sess)
 }
 
-// CreateRequest spawns a session. When Agent names a configured agent,
-// non-empty Cwd/Backend/Model/Effort override that agent's defaults; without it they
-// are the request in full, Approval included.
+// CreateRequest spawns a session. Non-empty Cwd/Backend/Model/Effort/Approval
+// override the defaults of the agent Agent names, the default agent when empty.
 type CreateRequest struct {
 	Agent          string `json:"agent,omitempty"`
 	Cwd            string `json:"cwd,omitempty"`

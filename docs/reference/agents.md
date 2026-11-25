@@ -55,17 +55,19 @@ catalog. `"default"` works the same way for `effort`, leaving it to the model.
 
 ## The default agent
 
-One agent always exists: `default`. A request that names no agent, backend or
-model is created from it — a session the router starts on its own, a chat
-frontend's plain instruction, an API call with only a message. Until you save
-it, it is usher's first available backend with that backend's default model,
-and it is not written to `settings.json`. Saving it in Settings stores it like
-any other agent, its prompt, flags and approval included; it cannot be
-renamed, and deleting it brings the built-in one back.
+One agent always exists: `default`. A request that names no agent is created
+from it — a session the router starts on its own, a chat frontend's plain
+instruction, a scheduled task, an API call — and a backend or model it does
+name is an override like any other, so the default's prompt and approval come
+along whichever it picks. Until you save it, it is usher's first available
+backend with that backend's default model, and it is not written to
+`settings.json`. Saving it in Settings stores it like any other agent, its
+prompt, flags and approval included; it cannot be renamed, and deleting it
+brings the built-in one back.
 
-A request that names a backend or a model without an agent is not created from
-it, so the composer's "custom" choice stays exactly what was picked there. The
-new-session page lists `default` once it has been saved.
+The new-session page starts from `default` too: there is no agent-less
+choice, and a session that should not carry its prompt or flags is an agent
+of its own.
 
 The authenticated HTTP API exposes the same configuration:
 
@@ -76,8 +78,9 @@ PUT /api/v1/agents/{name}
 DELETE /api/v1/agents/{name}
 ```
 
-To create from an agent, send its name. Explicit `cwd`, `backend`, `model`, and
-`effort` fields override the configured defaults:
+To create from an agent, send its name; without one, the session is created
+from `default`. Explicit `cwd`, `backend`, `model`, `effort` and `approval`
+fields override the configured defaults:
 
 ```json
 {
