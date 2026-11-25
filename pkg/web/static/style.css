@@ -2384,6 +2384,8 @@ pre.raw-markdown {
 }
 .cfg-form-advanced[open] summary { margin-bottom: 1.15rem; }
 .cfg-form-advanced label + label { margin-top: 1.15rem; }
+/* The Mermaid box edits the prompt under it, so it sits close to that field. */
+.cfg-form-advanced .cfg-form-check + label { margin-top: 0.6rem; }
 /* Work handed to another session. The marker is a tool block that unfolds
  * to what was sent; the reply is a card that names its speaker first, as the user's
  * bubble does by sitting on the right. */

@@ -575,6 +575,15 @@ function modelOptions(backend, selected) {
   ).join('');
 }
 
+// The Mermaid box adds or removes exactly this paragraph; its check follows the text.
+const MERMAID_HINT = 'This interface renders ```mermaid code blocks as diagrams. Use one only when it explains ' +
+  'something better than prose: branching flows, interactions between components, state machines. Otherwise write prose.';
+
+function toggleHint(text, hint, on) {
+  if (on) return text.trim() ? hint + '\n\n' + text.trimStart() : hint;
+  return text.replace(hint, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function renderForm(agent, copy = false) {
   const host = document.getElementById('agent-editor');
   if (!host) return;
@@ -586,7 +595,8 @@ function renderForm(agent, copy = false) {
     name: '', cwd: '', backend: '', model: '', effort: '', append_system_prompt: '',
     approval: '',
   };
-  const name = copy ? value.name + '-copy' : value.name;
+  // "+ new" copies the default agent under no name; Duplicate keeps one.
+  const name = copy && value.name ? value.name + '-copy' : value.name;
   const selectedBackend = value.backend || backends[0] || '';
   host.innerHTML = `
     <form class="cfg-form">
@@ -605,6 +615,8 @@ function renderForm(agent, copy = false) {
       <label><span>Approval</span><select name="approval">${approvalOptions(selectedBackend, value.approval || '')}</select></label>
       <details class="cfg-form-advanced"${value.append_system_prompt || (value.extra_args || []).length ? ' open' : ''}>
         <summary>Advanced</summary>
+        <label class="cfg-form-check"><input type="checkbox" class="agent-mermaid">
+          <span>Suggest Mermaid diagrams</span></label>
         <label><span>Append system prompt</span>
           <textarea name="append_system_prompt" rows="6" placeholder="Additional instructions for sessions created with this agent…">${esc(value.append_system_prompt || '')}</textarea>
         </label>
@@ -634,7 +646,10 @@ function renderForm(agent, copy = false) {
     effortEl.innerHTML = effortOptions(backendEl.value, modelEl.value, '');
     if ([...effortEl.options].some(o => o.value === kept)) effortEl.value = kept;
   };
+  const extraArgsEl = form.elements.extra_args;
   backendEl.addEventListener('change', () => {
+    // Flags are one CLI's: they stay only on the backend they came with.
+    extraArgsEl.value = backendEl.value === selectedBackend ? formatArgs(value.extra_args) : '';
     modelEl.innerHTML = modelOptions(backendEl.value, '');
     refreshEffort();
     const kept = approvalEl.value;
@@ -642,6 +657,14 @@ function renderForm(agent, copy = false) {
     if ([...approvalEl.options].some(o => o.value === kept)) approvalEl.value = kept;
   });
   modelEl.addEventListener('change', refreshEffort);
+  const promptEl = form.elements.append_system_prompt;
+  const mermaidEl = form.querySelector('.agent-mermaid');
+  const refreshMermaid = () => { mermaidEl.checked = promptEl.value.includes(MERMAID_HINT); };
+  mermaidEl.addEventListener('change', () => {
+    promptEl.value = toggleHint(promptEl.value, MERMAID_HINT, mermaidEl.checked);
+  });
+  promptEl.addEventListener('input', refreshMermaid);
+  refreshMermaid();
   const showError = message => {
     const error = form.querySelector('.cfg-form-error');
     error.textContent = message;
@@ -752,7 +775,9 @@ async function renderAgentsPane(host) {
     if (!confirmDiscard()) return;
     selectedName = '';
     renderList();
-    renderForm(null);
+    // A new agent starts from the default one: the baseline it was set up as.
+    const base = agents.find(agent => agent.name === 'default');
+    renderForm(base ? {...base, name: ''} : null, true);
     host.querySelector('.cfg-form input[name="name"]')?.focus();
   });
   try {
