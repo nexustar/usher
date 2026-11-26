@@ -45,8 +45,8 @@ needed, vendor a popular, self-contained, minimal one.
 - Polled `innerHTML` rebuilds restart CSS animations. Cache the last rendered
   HTML and skip the write when unchanged.
 - Never bump the `CACHE` const in `sw.js` as part of an edit. The service
-  worker is stale-while-revalidate, so changes propagate on their own; bumping
-  is a per-deploy-batch decision made by the maintainer, not per commit.
+  worker is network-first, so changes show on the next load; bumping is a
+  per-deploy-batch decision made by the maintainer, not per commit.
 - Every focusable text input/textarea needs `font-size` ≥ 16px (iOS Safari
   zooms on focus below that). Keep one set of type sizes in base rules — no
   per-breakpoint font/padding overrides of the same selector.

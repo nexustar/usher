@@ -13,7 +13,9 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,7 +174,7 @@ func (s *Server) buildHandler() {
 	}
 	webMux.HandleFunc("GET /{$}", s.serveTemplated(staticRoot, "index.html", "text/html; charset=utf-8"))
 	webMux.HandleFunc("GET /manifest.webmanifest", s.serveTemplated(staticRoot, "manifest.webmanifest", "application/manifest+json"))
-	webMux.Handle("GET /", http.FileServer(http.FS(staticRoot)))
+	webMux.Handle("GET /", staticHandler(staticRoot))
 
 	var apiHandler http.Handler = webMux
 	if s.readOnly {
@@ -239,6 +241,22 @@ func (s *Server) Close() error {
 		_ = os.Remove(s.hookSockPath)
 	}
 	return nil
+}
+
+// staticHandler serves the UI's files so a browser asks before every use and
+// is told "unchanged" when it is: the service worker goes to the network
+// first, and a guessed freshness lifetime would hand it stale files. The tag
+// is a hash of the file as it is now, the same for embedded files and --ui-dir.
+func staticHandler(root fs.FS) http.Handler {
+	files := http.FileServer(http.FS(root))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		if b, err := fs.ReadFile(root, strings.TrimPrefix(r.URL.Path, "/")); err == nil {
+			sum := sha256.Sum256(b)
+			w.Header().Set("ETag", `W/"`+hex.EncodeToString(sum[:8])+`"`)
+		}
+		files.ServeHTTP(w, r)
+	})
 }
 
 // handleTheme serves the operator-supplied CSS outside the embedded static

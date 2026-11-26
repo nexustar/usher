@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/nexustar/usher/pkg/api"
 	"github.com/nexustar/usher/pkg/auth"
@@ -586,5 +587,31 @@ func TestValidateNext(t *testing.T) {
 		if got := validateNext(next); got != want {
 			t.Errorf("validateNext(%q) = %q, want %q", next, got, want)
 		}
+	}
+}
+
+func TestStaticHandlerRevalidates(t *testing.T) {
+	files := fstest.MapFS{"app.js": {Data: []byte("one")}}
+	h := staticHandler(files)
+	get := func(etag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	first := get("")
+	etag := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || etag == "" || first.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("first: code %d, etag %q, cache-control %q", first.Code, etag, first.Header().Get("Cache-Control"))
+	}
+	if again := get(etag); again.Code != http.StatusNotModified {
+		t.Errorf("unchanged file: code %d, want 304", again.Code)
+	}
+	files["app.js"] = &fstest.MapFile{Data: []byte("two")}
+	if edited := get(etag); edited.Code != http.StatusOK || edited.Body.String() != "two" {
+		t.Errorf("edited file: code %d, body %q", edited.Code, edited.Body.String())
 	}
 }

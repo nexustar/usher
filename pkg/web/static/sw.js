@@ -5,12 +5,9 @@
 //     assets. /api/*, /internal/*, the SSE event streams, and /login,/logout,/healthz are
 //     never intercepted, so authentication redirects and live data behave
 //     exactly as they do without a service worker.
-//   - Navigations are network-first (so a 401 -> /login redirect or a fresh
-//     index.html always wins online) and fall back to the cached shell
-//     offline.
-//   - Other static assets are stale-while-revalidate: served instantly from
-//     cache, refreshed in the background. A code change therefore propagates
-//     after one extra reload. Bump CACHE to force-evict everything.
+//   - Everything it does touch is network-first. The scripts import one
+//     another, so a page must never mix a new file with an old one; the server
+//     answers "unchanged" cheaply. The cache is only what loads offline.
 
 const CACHE = 'usher-shell-v5';
 const SHELL = [
@@ -136,19 +133,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Static assets: stale-while-revalidate.
+  // Static assets: ask the server each time, past the HTTP cache's own guess
+  // at freshness. A redirect is the login page, not the asset; don't keep it.
   e.respondWith(
-    caches.match(req).then((cached) => {
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res.ok && res.type === 'basic' && !res.redirected) {
+          const copy = res.clone();
+          e.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req).then((cached) => cached || Response.error()))
   );
 });
