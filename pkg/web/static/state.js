@@ -40,9 +40,6 @@ export function setListInterval(v) { listInterval = v; }
 export let currentES = null;
 export function setCurrentES(v) { currentES = v; }
 
-// Conversation and terminal streams can be open together.
-export let currentTerminalES = null;
-export function setCurrentTerminalES(v) { currentTerminalES = v; }
 
 // detail.js owns all transcript/live-turn state but needs to expose
 // currentDetailId for the fork delegate and refreshSubtitle guard, and
@@ -321,11 +318,7 @@ export function fmt(iso) {
 
 export function closeES() {
   if (currentES) { currentES.close(); currentES = null; }
-  closeTerminalES();
   clearViewing();
-}
-export function closeTerminalES() {
-  if (currentTerminalES) { currentTerminalES.close(); currentTerminalES = null; }
 }
 export function clearListInterval() {
   if (listInterval) { clearInterval(listInterval); listInterval = null; }

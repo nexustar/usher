@@ -1,7 +1,7 @@
 // usher SPA: detail view + router view + new session.
 
 import {
-  esc, root, subtitle, closeES, closeTerminalES, clearListInterval,
+  esc, root, subtitle, closeES, clearListInterval,
   currentDetailId, setCurrentDetailId, setCurrentDraftKey,
   setSuppressAppendScroll, setRoutedTargets, getLastSessions, recentCwds,
   isNearBottom, markViewing, setCurrentES,
@@ -14,7 +14,6 @@ import {
   forkBtnHTML, updateMessageTs,
   backendMark, statusDot, parseRoutedSession,
 } from './render.js';
-import { openTerminalScreen, wireTerminalControls, measureCols } from './terminal.js';
 import { attachCwdPicker, approvalToggleHTML, setApprovalToggle, wireApprovalToggle, icon } from './widgets.js';
 import { loadSidebar } from './sidebar.js';
 import { loadList } from './list.js';
@@ -697,34 +696,6 @@ export async function showDetail(id) {
     <div id="chat-scroll" class="chat-area">
       <section class="send-anchor">
         <div id="queued-sends" class="queued-sends" hidden></div>
-        <div id="term-panel" class="term-panel" hidden>
-          <div class="term-screen"><pre id="term-grid" class="term-grid muted">connecting…</pre></div>
-          <div class="term-input-row">
-            <span class="term-prompt" aria-hidden="true">$</span>
-            <textarea id="term-input" rows="1" placeholder="command…" aria-label="terminal command"></textarea>
-            <button id="term-send" type="button">run</button>
-          </div>
-          <div class="term-keys" id="term-keys">
-            <button type="button" id="term-ctrl-toggle" aria-expanded="false" title="show ctrl-key row">ctl</button>
-            <button type="button" data-control="escape">esc</button>
-            <button type="button" data-control="tab">tab</button>
-            <button type="button" data-control="up" aria-label="up">↑</button>
-            <button type="button" data-control="down" aria-label="down">↓</button>
-            <button type="button" data-control="left" aria-label="left">←</button>
-            <button type="button" data-control="right" aria-label="right">→</button>
-            <button type="button" data-control="enter" aria-label="enter">${icon('enter')}</button>
-          </div>
-          <div class="term-ctrl-menu" id="term-ctrl-menu" hidden>
-            <button type="button" data-control="ctrl-c">^C</button>
-            <button type="button" data-control="ctrl-z">^Z</button>
-            <button type="button" data-control="ctrl-d">^D</button>
-            <button type="button" data-control="ctrl-x">^X</button>
-            <button type="button" data-control="ctrl-o">^O</button>
-            <button type="button" data-control="ctrl-w">^W</button>
-            <button type="button" data-control="ctrl-k">^K</button>
-            <button type="button" data-control="ctrl-u">^U</button>
-          </div>
-        </div>
         <div id="limit-banner" class="limit-banner" hidden></div>
         <div class="composer">
           <div id="command-preview" class="command-preview" role="listbox" hidden></div>
@@ -736,11 +707,6 @@ export async function showDetail(id) {
               </button>
               <input id="upload-input" type="file" hidden multiple>
               ${approvalToggleHTML(sess.approval || 'ask', sess.router || sess.subagent)}
-              <button id="term-toggle" class="term-toggle" type="button" aria-pressed="${sess.terminal_open ? 'mixed' : 'false'}"
-                ${sess.terminal_available ? '' : 'disabled'}
-                title="${sess.terminal_available ? 'show or hide this session’s shell — hiding keeps it running; type exit in the shell to end it' : 'terminal unavailable: tmux is not installed'}">
-                <span class="t-icon">&gt;_</span><span class="t-full">terminal:</span><span class="toggle-val">${sess.terminal_open ? 'bg' : 'off'}</span>
-              </button>
             </div>
             <div class="composer-send">
               <div class="session-usage-wrap">
@@ -762,10 +728,7 @@ export async function showDetail(id) {
   await loadTranscript(id);
   if (epoch !== detailEpoch) return; // superseded before we wired the streams
   if (sess.router) {
-    // No shell worth opening in the router's own directory.
-    const term = document.getElementById('term-toggle');
-    if (term) term.hidden = true;
-    // Nor is a branch of the router a router.
+    // A branch of the router is not a router.
     document.getElementById('chat-scroll')?.classList.add('router-view');
   }
 
@@ -859,153 +822,6 @@ export async function showDetail(id) {
       } catch (e) {
         appendChatMessage({ role: 'error', content: 'approval change failed: ' + String(e.message || e), ts: new Date().toISOString() });
         return false;
-      }
-    });
-  }
-
-  // Terminal states: off, on, or bg (shell alive with the panel hidden).
-  const termToggle = document.getElementById('term-toggle');
-  const termPanel = document.getElementById('term-panel');
-  const termInput = document.getElementById('term-input');
-  const termSend = document.getElementById('term-send');
-  let shellAlive = !!sess.terminal_open;
-  let panelShown = false;
-  let termStream = null;
-  let terminalControlsWired = false;
-  const TERM_ROW_PX = 16.25; // .term-grid 13px × line-height 1.25 (keep in sync with CSS)
-  // The screen takes a little under half the chat viewport; the command and
-  // key rows bring the complete terminal panel to roughly half-height.
-  const onRows = () => Math.max(4, Math.floor(chatEl.clientHeight * 0.38 / TERM_ROW_PX));
-  const paintTermToggle = () => {
-    if (!termToggle) return;
-    const state = panelShown ? 'on' : (shellAlive ? 'bg' : 'off');
-    termToggle.setAttribute('aria-pressed', state === 'on' ? 'true' : (state === 'bg' ? 'mixed' : 'false'));
-    termToggle.querySelector('.toggle-val').textContent = state;
-  };
-  const renderTerminal = () => {
-    paintTermToggle();
-    if (!panelShown) {
-      if (termPanel) termPanel.hidden = true;
-      termStream = null;
-      closeTerminalES();
-      return;
-    }
-    const rows = onRows();
-    if (termPanel) termPanel.hidden = false;
-    if (!terminalControlsWired) {
-      wireTerminalControls(id);
-      // Close the ctrl-key menu after a selection or outside click.
-      const ctrlToggle = document.getElementById('term-ctrl-toggle');
-      const ctrlMenu = document.getElementById('term-ctrl-menu');
-      if (ctrlToggle && ctrlMenu) {
-        const closeMenu = () => {
-          ctrlMenu.hidden = true;
-          ctrlToggle.setAttribute('aria-expanded', 'false');
-          document.removeEventListener('click', onDocClick);
-        };
-        const onDocClick = (e) => {
-          if (!ctrlMenu.contains(e.target) && !ctrlToggle.contains(e.target)) closeMenu();
-        };
-        ctrlToggle.addEventListener('click', () => {
-          if (!ctrlMenu.hidden) { closeMenu(); return; }
-          ctrlMenu.hidden = false;
-          ctrlToggle.setAttribute('aria-expanded', 'true');
-          document.addEventListener('click', onDocClick);
-        });
-        ctrlMenu.addEventListener('click', (e) => {
-          if (e.target.closest('button[data-control]')) closeMenu();
-        });
-      }
-      terminalControlsWired = true;
-    }
-    const gridEl = document.getElementById('term-grid');
-    if (gridEl) {
-      const box = gridEl.parentElement;
-      // A few pixels of slack avoid a rounding scrollbar.
-      box.style.height = Math.ceil(rows * TERM_ROW_PX) + 4 + 'px';
-      const stream = openTerminalScreen(id, gridEl, measureCols(box), rows, () => {
-        // Leave the closed message visible until the panel is collapsed.
-        if (termStream !== stream) return;
-        shellAlive = false;
-        termStream = null;
-        paintTermToggle();
-        closeTerminalES();
-      });
-      termStream = stream;
-    }
-    if (isNearBottom(chatEl)) chatEl.scrollTop = chatEl.scrollHeight;
-  };
-  if (termToggle && termPanel) {
-    termToggle.addEventListener('click', async () => {
-      if (panelShown) {
-        // Hide only — the shell keeps running (label flips to bg).
-        panelShown = false;
-        renderTerminal();
-        return;
-      }
-      termToggle.disabled = true;
-      try {
-        // Reveal before measuring its width.
-        termPanel.hidden = false;
-        const box = document.getElementById('term-grid').parentElement;
-        const res = await fetch('/internal/sessions/' + encodeURIComponent(id) + '/terminal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cols: measureCols(box), rows: onRows() }),
-        });
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error?.message || ('HTTP ' + res.status));
-        }
-        shellAlive = true;
-        panelShown = true;
-      } catch (e) {
-        appendChatMessage({ role: 'error', content: 'terminal: ' + String(e.message || e), ts: new Date().toISOString() });
-      } finally {
-        termToggle.disabled = !sess.terminal_available;
-        renderTerminal();
-      }
-    });
-  }
-  if (termInput && termSend) {
-    let terminalRequestID = null;
-    const submitTerminal = async () => {
-      const text = termInput.value;
-      if (!text || termSend.disabled || !shellAlive) return;
-      termSend.disabled = true;
-      termInput.disabled = true;
-      try {
-        terminalRequestID = terminalRequestID || (globalThis.crypto && globalThis.crypto.randomUUID
-          ? globalThis.crypto.randomUUID()
-          : Date.now() + '-' + Math.random().toString(16).slice(2));
-        const res = await fetch('/internal/sessions/' + encodeURIComponent(id) + '/terminal/input', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            request_id: terminalRequestID,
-          }),
-        });
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error?.message || ('HTTP ' + res.status));
-        }
-        termInput.value = '';
-        terminalRequestID = null;
-      } catch (e) {
-        appendChatMessage({ role: 'error', content: 'terminal input: ' + String(e.message || e), ts: new Date().toISOString() });
-      } finally {
-        termSend.disabled = false;
-        termInput.disabled = false;
-        termInput.focus();
-      }
-    };
-    termSend.addEventListener('click', submitTerminal);
-    termInput.addEventListener('input', () => { terminalRequestID = null; });
-    termInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !imeKey(e)) {
-        e.preventDefault();
-        submitTerminal();
       }
     });
   }
@@ -1517,7 +1333,8 @@ function renderSessionSubtitle(sess) {
       `<button type="button" class="subtitle-menu"` +
         ` data-id="${esc(sess.id)}" data-archived="${sess.archived ? '1' : '0'}"` +
         ` data-pinned="${sess.pinned ? '1' : '0'}" data-status="${esc(sess.status || '')}"` +
-        ` data-cwd="${esc(sess.cwd || '')}" aria-label="session actions" aria-haspopup="menu">` +
+        ` data-cwd="${esc(sess.cwd || '')}" data-terminal="${sess.terminal_available && !sess.router ? '1' : ''}"` +
+        ` aria-label="session actions" aria-haspopup="menu">` +
         `<strong class="session-title">${sess.router ? 'Router' : esc(sess.title || '(untitled)')}</strong>` +
         icon('chevron-down', 'subtitle-chevron') +
       `</button>` +

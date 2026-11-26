@@ -13,6 +13,7 @@ import { statusDot, backendMark } from './render.js';
 import { icon } from './widgets.js';
 import { loadList } from './list.js';
 import { showSessionDetails } from './details.js';
+import { dismissTerminal } from './terminal.js';
 
 // Classic scrollbars take layout width (overlay ones take none); publish it so
 // the sidebar can fold the bar into its right padding.
@@ -232,7 +233,8 @@ export function renderSidebarSessions(allSessions) {
 }
 
 export function updateSidebarActive() {
-  const hash = location.hash || '#/';
+  // The terminal layer sits over its session, which stays the active one.
+  const hash = (location.hash || '#/').replace(/^(#\/s\/[^/]+)\/terminal$/, '$1');
   const inRouter = hash === '#/router' || hash.startsWith('#/router/') ||
     getLastSessions().some(s => s.router && hash === '#/s/' + encodeURIComponent(s.id));
   document.querySelectorAll('.sidebar-router').forEach(a => {
@@ -336,6 +338,12 @@ function openKebabPopover(btn) {
     ? `<a class="kebab-item" data-action="editor" target="usher-editor"
          href="${esc(editorUrl.split('{cwd}').join(cwd))}">Open in editor</a>`
     : '';
+  // Only the title menu offers the terminal; while it is up the item hides it.
+  const terminalHash = '#/s/' + encodeURIComponent(id) + '/terminal';
+  const terminalItem = !btn.dataset.terminal ? ''
+    : location.hash === terminalHash
+      ? `<button type="button" class="kebab-item" data-action="hide-terminal" data-id="${esc(id)}">Hide terminal</button>`
+      : `<a class="kebab-item" data-action="terminal" href="${esc(terminalHash)}">Open terminal</a>`;
   // Subagents are hidden by default; the kebab is the per-session opt-in to
   // reveal (or re-hide) this session's read-only child transcripts.
   const subCount = parseInt(btn.dataset.subagents || '0', 10);
@@ -350,6 +358,7 @@ function openKebabPopover(btn) {
   kebabPopover.innerHTML =
     reloadItem +
     editorItem +
+    terminalItem +
     subItem +
     `<button type="button" class="kebab-item" data-action="details" data-id="${esc(id)}">Details</button>` +
     `<button type="button" class="kebab-item" data-action="rename" data-id="${esc(id)}">Rename</button>` +
@@ -416,8 +425,8 @@ document.addEventListener('click', (e) => {
   }
   const item = e.target.closest('.kebab-item');
   if (item) {
-    if (item.dataset.action === 'editor') {
-      // Let the <a> navigate natively (named-tab target); just tidy up.
+    if (item.dataset.action === 'editor' || item.dataset.action === 'terminal') {
+      // Let the <a> navigate natively (named-tab target, or the hash); just tidy up.
       closeKebabPopover();
       return;
     }
@@ -570,6 +579,10 @@ async function handleKebabAction(action, id) {
     if (subagentExpanded.has(id)) subagentExpanded.delete(id);
     else subagentExpanded.add(id);
     loadSidebar();
+    return;
+  }
+  if (action === 'hide-terminal') {
+    dismissTerminal();
     return;
   }
   if (action === 'details') {

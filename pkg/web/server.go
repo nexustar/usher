@@ -156,6 +156,8 @@ func (s *Server) buildHandler() {
 	webMux.HandleFunc("POST /internal/sessions/{id}/terminal/input", s.handleTerminalInput)
 	webMux.HandleFunc("GET /internal/sessions/{id}/terminal/screen", s.handleTerminalScreen)
 	webMux.HandleFunc("POST /internal/sessions/{id}/terminal/control", s.handleTerminalControl)
+	webMux.HandleFunc("GET /internal/terminals", s.handleListTerminals)
+	webMux.HandleFunc("DELETE /internal/terminals/{key}", s.handleCloseTerminalKey)
 	webMux.HandleFunc("GET /internal/push/vapid-key", s.handlePushVAPIDKey)
 	webMux.HandleFunc("POST /internal/push/subscribe", s.handlePushSubscribe)
 	webMux.HandleFunc("POST /internal/push/unsubscribe", s.handlePushUnsubscribe)
@@ -660,6 +662,24 @@ func (s *Server) handleOpenTerminal(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCloseTerminal(w http.ResponseWriter, r *http.Request) {
 	if err := s.router.CloseTerminal(r.PathValue("id")); err != nil {
+		api.WriteError(w, terminalErrStatus(err), err.Error())
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]bool{"open": false})
+}
+
+// handleListTerminals lists live shells; it never takes a path from the client.
+func (s *Server) handleListTerminals(w http.ResponseWriter, r *http.Request) {
+	terminals := s.router.ListTerminals()
+	if terminals == nil {
+		terminals = []router.TerminalInfo{}
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]any{"terminals": terminals})
+}
+
+func (s *Server) handleCloseTerminalKey(w http.ResponseWriter, r *http.Request) {
+	err := s.router.CloseTerminalKey(r.PathValue("key"))
+	if err != nil && !errors.Is(err, terminal.ErrNotOpen) {
 		api.WriteError(w, terminalErrStatus(err), err.Error())
 		return
 	}

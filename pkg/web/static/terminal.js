@@ -1,8 +1,8 @@
-// usher SPA: session terminal.
+// usher SPA: the terminal layer, one shell per working directory, reached
+// through any of its sessions at `#/s/<id>/terminal`. The hash is the source of
+// truth: route() opens and closes it, and every exit goes through hide().
 
-import {
-  closeTerminalES, setCurrentTerminalES,
-} from './state.js';
+import { imeKey } from './state.js';
 
 // Base 16-colour ANSI palette (30-37 normal, 90-97 bright), toned to read on
 // the dark terminal background.
@@ -10,8 +10,9 @@ const ANSI_COLORS = [
   '#4e4e4e', '#ff7b72', '#3fb950', '#d29922', '#58a6ff', '#bc8cff', '#39c5cf', '#b9b9b9',
   '#757575', '#ffa198', '#56d364', '#e3b341', '#79c0ff', '#d2a8ff', '#56d4dd', '#f5f5f5',
 ];
-const TERM_BG = 'var(--term-bg)';
-const TERM_FG = 'var(--term-fg)';
+const TERM_BG = 'var(--code-block-bg)';
+const TERM_FG = 'var(--code-block-text)';
+const TERM_ROW_PX = 16.25; // .term-grid 13px × line-height 1.25 (keep in sync with CSS)
 
 function color256(n) {
   if (n < 16) return ANSI_COLORS[n];
@@ -22,65 +23,244 @@ function color256(n) {
   return `rgb(${c(r)},${c(g)},${c(b)})`;
 }
 
-// Subscribe to changed screen snapshots and shell closure.
-export function openTerminalFeed(id, cols, rows, onFrame, onClosed) {
-  closeTerminalES();
-  const params = [];
-  if (cols) params.push('cols=' + cols);
-  if (rows) params.push('rows=' + rows);
-  const q = params.length ? ('?' + params.join('&')) : '';
-  const es = new EventSource('/internal/sessions/' + encodeURIComponent(id) + '/terminal/screen' + q);
-  setCurrentTerminalES(es);
-  let lastRaw = null;
+const layer = document.getElementById('terminal-layer');
+const screenBox = document.getElementById('term-screen');
+const grid = document.getElementById('term-grid');
+const input = document.getElementById('term-input');
+const send = document.getElementById('term-send');
+const endButton = document.getElementById('term-end');
+const ctrlToggle = document.getElementById('term-ctrl-toggle');
+const ctrlMenu = document.getElementById('term-ctrl-menu');
+
+let sessionID = '';
+let onRequestClose = null;
+let feed = null;
+let alive = false;
+let requestID = null;
+let epoch = 0; // discards an open outlived by a reopened or closed layer
+let fitted = { cols: 0, rows: 0 }; // the size the pane was last fitted to
+
+const base = () => '/internal/sessions/' + encodeURIComponent(sessionID) + '/terminal';
+
+async function post(path, body) {
+  const res = await fetch(base() + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error?.message || ('HTTP ' + res.status));
+  }
+}
+
+function size() {
+  return {
+    cols: measureCols(screenBox),
+    rows: Math.max(4, Math.floor((screenBox.clientHeight - 12) / TERM_ROW_PX)),
+  };
+}
+
+function status(text) {
+  grid.classList.add('muted');
+  grid.textContent = text;
+}
+
+function setAlive(v) {
+  alive = v;
+  send.disabled = !v;
+  endButton.disabled = !v;
+}
+
+function closeFeed() {
+  if (feed) { feed.close(); feed = null; }
+}
+
+// Subscribe to changed screen snapshots, following output while near the bottom.
+function openFeed() {
+  closeFeed();
+  fitted = size();
+  const { cols, rows } = fitted;
+  const es = new EventSource(base() + '/screen?cols=' + cols + '&rows=' + rows);
+  feed = es;
+  let last = null;
   es.addEventListener('screen', (ev) => {
-    if (ev.data == null) return;
-    let s;
-    try { s = JSON.parse(ev.data); } catch { return; }
-    if (s === lastRaw) return;
-    lastRaw = s;
-    onFrame(s);
+    let frame;
+    try { frame = JSON.parse(ev.data); } catch { return; }
+    if (frame === last) return;
+    last = frame;
+    const atBottom = screenBox.scrollHeight - screenBox.scrollTop - screenBox.clientHeight < 40;
+    grid.classList.remove('muted');
+    grid.innerHTML = ansiToHtml(trimTerminalFrame(frame));
+    if (atBottom) screenBox.scrollTop = screenBox.scrollHeight;
   });
-  if (onClosed) es.addEventListener('closed', () => { lastRaw = null; onClosed(); });
+  es.addEventListener('closed', () => {
+    if (feed !== es) return;
+    closeFeed();
+    setAlive(false);
+    status('terminal closed.');
+  });
   es.onerror = () => {/* SSE auto-reconnects; no user-visible noise */};
-  return es;
 }
 
-// Render the shell pane, following output while already near the bottom.
-export function openTerminalScreen(id, screenEl, cols, rows, onClosed) {
-  return openTerminalFeed(id, cols, rows, (s) => {
-    const wrap = screenEl.parentElement;
-    const atBottom = wrap ? (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40) : true;
-    screenEl.classList.remove('muted');
-    screenEl.innerHTML = ansiToHtml(trimTerminalFrame(s));
-    if (atBottom && wrap) wrap.scrollTop = wrap.scrollHeight;
-  }, () => {
-    screenEl.classList.add('muted');
-    screenEl.textContent = 'terminal closed.';
-    if (onClosed) onClosed();
-  });
+export async function showTerminal(id, requestClose) {
+  onRequestClose = requestClose;
+  if (!layer.hidden && id === sessionID) return;
+  const mine = ++epoch;
+  closeFeed();
+  sessionID = id;
+  requestID = null;
+  input.value = '';
+  showCtrl(false);
+  setAlive(false);
+  status('connecting…');
+  layer.hidden = false; // before measuring: a hidden layer has no size
+  input.focus();
+  try {
+    await post('', size());
+  } catch (e) {
+    if (mine === epoch) status(String(e.message || e));
+    return;
+  }
+  if (mine !== epoch) return;
+  setAlive(true);
+  openFeed();
 }
 
-// Post the fixed control keys exposed by the panel.
-export function wireTerminalControls(id) {
-  document.querySelectorAll('#term-panel button[data-control]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      try {
-        const res = await fetch('/internal/sessions/' + encodeURIComponent(id) + '/terminal/control', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ control: btn.dataset.control }),
-        });
-        if (!res.ok) {
-          btn.classList.add('term-key-err');
-          setTimeout(() => btn.classList.remove('term-key-err'), 500);
-        }
-      } catch {/* transient; the next tap or frame recovers */}
-    });
-  });
+// hide leaves the shell running. The hash follows unless route() asked.
+export function dismissTerminal() { if (!layer.hidden) hide(); }
+function hide() {
+  layer.hidden = true;
+  epoch++;
+  closeFeed();
+  const requestClose = onRequestClose;
+  onRequestClose = null;
+  requestClose?.();
 }
+
+document.getElementById('terminal-hide').addEventListener('click', hide);
+
+export function hideTerminal() {
+  if (layer.hidden) return false;
+  onRequestClose = null; // closing to follow the hash; don't bounce it back
+  hide();
+  return true;
+}
+
+endButton.addEventListener('click', async () => {
+  if (!confirm('Kill this terminal? Anything running in it stops. It is shared by every session in this directory.')) return;
+  try {
+    const res = await fetch(base(), { method: 'DELETE' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    status(String(e.message || e));
+    return;
+  }
+  setAlive(false);
+  hide();
+});
+
+async function submit() {
+  const text = input.value;
+  if (!text || send.disabled || !alive) return;
+  send.disabled = true;
+  try {
+    // A retry of the same text reuses the id, so the server pastes it once.
+    requestID = requestID || crypto.randomUUID();
+    await post('/input', { text, request_id: requestID });
+    input.value = '';
+    requestID = null;
+  } catch (e) {
+    flashError(send);
+  } finally {
+    send.disabled = !alive;
+    input.focus();
+  }
+}
+send.addEventListener('click', submit);
+input.addEventListener('input', () => { requestID = null; });
+// With nothing typed, the keyboard's own keys stand in for the buttons below.
+// Text in the input keeps every key's editing meaning.
+const PLAIN_KEYS = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  Tab: 'tab', Escape: 'escape', Enter: 'enter',
+};
+const CTRL_KEYS = 'czdxowku';
+function controlFor(e) {
+  if (e.metaKey || e.altKey || e.shiftKey) return '';
+  if (!e.ctrlKey) return PLAIN_KEYS[e.key] || '';
+  const letter = e.key.toLowerCase();
+  return letter.length === 1 && CTRL_KEYS.includes(letter) ? 'ctrl-' + letter : '';
+}
+
+input.addEventListener('keydown', (e) => {
+  if (imeKey(e)) return;
+  const control = input.value === '' && alive ? controlFor(e) : '';
+  if (control) {
+    e.preventDefault();
+    sendControl(control);
+    return;
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    submit();
+  }
+});
+
+async function sendControl(control) {
+  try {
+    await post('/control', { control });
+  } catch {
+    const key = layer.querySelector('button[data-control="' + control + '"]');
+    if (key) flashError(key);
+  }
+}
+
+function flashError(el) {
+  el.classList.add('term-key-err');
+  setTimeout(() => el.classList.remove('term-key-err'), 500);
+}
+
+function showCtrl(open) {
+  ctrlMenu.hidden = !open;
+  ctrlToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+// The ctrl-key menu closes after a pick or a click anywhere else.
+layer.addEventListener('click', (e) => {
+  const opening = e.target.closest('#term-ctrl-toggle') && ctrlMenu.hidden;
+  showCtrl(Boolean(opening));
+  const key = e.target.closest('button[data-control]');
+  if (key) sendControl(key.dataset.control);
+});
+
+// Re-fit the pane when the box changes size, but not for the on-screen
+// keyboard: resizing the shell on every tap into the command line would
+// reflow whatever is running.
+let resizeTimer = 0;
+new ResizeObserver(() => {
+  if (layer.hidden || !feed) return;
+  screenBox.scrollTop = screenBox.scrollHeight;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (layer.hidden || !feed) return;
+    const next = size();
+    const typing = document.activeElement === input;
+    if (next.cols === fitted.cols && (next.rows === fitted.rows || typing)) return;
+    openFeed();
+  }, 250);
+}).observe(screenBox);
+// Leaving the command line gives the height back; fit to whatever it is now.
+input.addEventListener('blur', () => {
+  setTimeout(() => {
+    if (layer.hidden || !feed) return;
+    const next = size();
+    if (next.cols !== fitted.cols || next.rows !== fitted.rows) openFeed();
+  }, 400);
+});
 
 // Measure terminal columns with a hidden monospace ruler.
-export function measureCols(boxEl) {
+function measureCols(boxEl) {
   const ruler = document.createElement('span');
   ruler.textContent = '0'.repeat(100);
   ruler.style.cssText =
@@ -98,7 +278,7 @@ export function measureCols(boxEl) {
 }
 
 // trimTerminalFrame drops tmux's trailing blank pad.
-export function trimTerminalFrame(s) {
+function trimTerminalFrame(s) {
   const lines = String(s).split('\n');
   while (lines.length &&
          lines[lines.length - 1].replace(/\x1b\[[0-9;]*m/g, '').trim() === '') {
@@ -113,7 +293,7 @@ export function trimTerminalFrame(s) {
 // swaps fg/bg — that's how a TUI paints its selected menu row, the whole reason
 // this mirror exists. OSC sequences (e.g. OSC 8 hyperlinks) also slip into the
 // frame; we strip those whole rather than render them.
-export function ansiToHtml(s) {
+function ansiToHtml(s) {
   const str = String(s);
   let fg = null, bg = null, bold = false, dim = false, ital = false, ul = false, inv = false;
   let out = '', open = false;

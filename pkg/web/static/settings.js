@@ -29,6 +29,7 @@ const PANES = [
   {id: 'agents', label: 'Agents', render: renderAgentsPane},
   {id: 'scheduled', label: 'Scheduled', render: renderScheduledPane},
   {id: 'subscriptions', label: 'Subscriptions', render: renderUsagePane},
+  {id: 'terminals', label: 'Terminals', render: renderTerminalsPane},
   {id: 'updates', label: 'Updates', render: renderUpdatesPane},
 ];
 
@@ -403,6 +404,50 @@ function resetText(resetsAt) {
 }
 
 // ----- updates pane --------------------------------------------------------
+
+// ----- terminals pane ------------------------------------------------------
+
+// Every live shell, including ones whose sessions are archived or deleted.
+async function renderTerminalsPane(host) {
+  host.innerHTML = `
+    <div class="settings-section">
+      <p class="cfg-intro">Simple terminals for quick, temporary use.</p>
+      <div id="terminals-body"><p class="muted">Loading…</p></div>
+    </div>`;
+  const body = document.getElementById('terminals-body');
+  const load = async () => {
+    let terminals;
+    try {
+      const res = await fetch('/internal/terminals');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      terminals = (await res.json()).terminals || [];
+    } catch (error) {
+      body.innerHTML = `<p class="err">${esc(error.message || error)}</p>`;
+      return;
+    }
+    if (!body.isConnected) return;
+    body.innerHTML = terminals.length ? terminals.map(t => `
+      <div class="settings-row">
+        <span class="settings-row-text">
+          <span class="settings-row-label terminals-cwd">${esc(t.cwd || t.key)}</span>
+          <span class="settings-row-hint">${t.session_id
+            ? `<a href="#/s/${esc(encodeURIComponent(t.session_id))}/terminal">Open</a>`
+            : `Unknown: check it manually. <code>${esc(t.attach || '')}</code>`}</span>
+        </span>
+        <button class="settings-row-action" type="button" data-close="${esc(t.key)}">Kill</button>
+      </div>`).join('') : '<p class="muted">No terminals running.</p>';
+  };
+  body.addEventListener('click', async e => {
+    const button = e.target.closest('[data-close]');
+    if (!button || !confirm('Kill this terminal? Anything running in it stops.')) return;
+    button.disabled = true;
+    try {
+      await fetch('/internal/terminals/' + encodeURIComponent(button.dataset.close), {method: 'DELETE'});
+    } catch { /* the reload below shows what happened */ }
+    load();
+  });
+  load();
+}
 
 function renderUpdatesPane(host) {
   host.innerHTML = `

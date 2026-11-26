@@ -402,7 +402,11 @@ func assemble(ctx context.Context, o Options) (*Server, error) {
 		meta.ImportAutoApprove(filepath.Join(o.DataDir, "auto-approve.json"))
 	}
 	h.SetApprovalStore(meta)
-	term := terminal.New("tmux", o.TmuxSocket+"-terminal", o.TerminalShell, logger)
+	// Off is the same as tmux missing: callers treat a nil manager as unavailable.
+	var term *terminal.Manager
+	if !o.DisableTerminal {
+		term = terminal.New("tmux", o.TmuxSocket+"-terminal", o.TerminalShell, logger)
+	}
 	agents.SetDefaultBackend(defaultBackend)
 	r := router.New(d, backends, defaultBackend, b, h, meta, term)
 	r.SetSettings(cfg, filepath.Join(o.DataDir, "router"))

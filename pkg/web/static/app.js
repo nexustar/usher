@@ -7,6 +7,7 @@ import { loadSidebar, updateSidebarActive } from './sidebar.js';
 import { showList, loadList } from './list.js';
 import { showDetail, showNewSession, showRouter } from './detail.js';
 import { hideSettings, showSettings } from './settings.js';
+import { hideTerminal, showTerminal } from './terminal.js';
 import { pollInteractions } from './interaction.js';
 import { initServiceWorker } from './push.js';
 
@@ -15,12 +16,36 @@ window.addEventListener('hashchange', route);
 let contentHash = '';
 let contentRendered = false;
 let settingsOpenedOverContent = false;
+let prevHash = '';
+let terminalOpenedOverSession = false;
 
 function route() {
   const hash = location.hash || '#/';
+  const from = prevHash;
+  prevHash = hash;
+  // The terminal is a layer over its session, as Settings is over any view.
+  const term = /^#\/s\/([^/]+)\/terminal$/.exec(hash);
+  if (term) {
+    const sessionHash = '#/s/' + term[1];
+    hideSettings();
+    terminalOpenedOverSession = from === sessionHash;
+    if (!contentRendered || contentHash !== sessionHash) {
+      showDetail(decodeURIComponent(term[1]));
+      contentHash = sessionHash;
+      contentRendered = true;
+    }
+    showTerminal(decodeURIComponent(term[1]), closeTerminal);
+    updateSidebarActive();
+    return;
+  }
+  if (hideTerminal() && hash === contentHash) {
+    updateSidebarActive();
+    return;
+  }
   // Settings is a layer, not a view: the content underneath stays mounted so
   // closing restores the exact frame (scroll, live stream) the user left.
   if (hash === '#/settings' || hash.startsWith('#/settings/')) {
+    hideTerminal();
     settingsOpenedOverContent = contentRendered;
     if (!contentRendered) {
       showList();
@@ -60,6 +85,14 @@ function route() {
   contentRendered = true;
   settingsOpenedOverContent = false;
   updateSidebarActive();
+}
+
+function closeTerminal() {
+  if (terminalOpenedOverSession) {
+    history.back();
+  } else {
+    location.replace(contentHash);
+  }
 }
 
 function closeSettings() {

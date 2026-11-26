@@ -40,7 +40,7 @@ source of truth; usher keeps only its own lightweight metadata.
 ## Quick start
 
 You need at least one supported agent installed, signed in, and run once:
-Claude Code, Codex, or pi. The optional session terminal also needs `tmux`.
+Claude Code, Codex, or pi. The optional terminal also needs `tmux`.
 On Windows, run usher inside
 [WSL](https://learn.microsoft.com/en-us/windows/wsl/install).
 
@@ -84,7 +84,7 @@ first understanding the authentication guidance there.
   compaction events from the transcript.
 - **Remote control:** responsive PWA, Web Push notifications, and optional
   Telegram or Lark/Feishu integration.
-- **Per-session tools:** one tmux shell per conversation and an optional deep
+- **Per-session tools:** one tmux shell per working directory and an optional deep
   link into an editor such as code-server.
 - **Agent updates:** check agent CLI versions and run their own update commands
   from Settings, on request.
@@ -101,7 +101,7 @@ flowchart LR
     usher["usher<br/>web UI · router · permissions"]
     drivers["backend protocols<br/>Claude · Codex · pi"]
     logs[("native session transcripts")]
-    shells["per-session tmux shells"]
+    shells["per-directory tmux shells"]
   end
   clients <-->|"HTTP · SSE"| usher
   usher <-->|"send · stream · interrupt · approve"| drivers

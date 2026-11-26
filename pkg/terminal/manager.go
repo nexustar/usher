@@ -1,17 +1,53 @@
-// Package terminal manages session-scoped tmux shells.
+// Package terminal manages one tmux shell per working directory.
 package terminal
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-const sessionName = "usher-terminal"
+const (
+	sessionName = "usher-terminal"
+	// cwdOption keeps a window's directory on the tmux server, so the list
+	// survives an usher restart.
+	cwdOption = "@usher_cwd"
+)
+
+// Key names the shell shared by every session in cwd: the directory's own
+// name, cut down to what a tmux target takes literally, plus a hash of the path.
+func Key(cwd string) string {
+	cwd = filepath.Clean(cwd)
+	sum := sha256.Sum256([]byte(cwd))
+	name := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, filepath.Base(cwd))
+	name = strings.TrimLeft(name, "-_")
+	if len(name) > 24 {
+		name = name[:24]
+	}
+	if name == "" {
+		name = "dir"
+	}
+	return name + "-" + hex.EncodeToString(sum[:4])
+}
+
+// Entry is one live shell. Cwd is empty for a window usher did not label.
+type Entry struct {
+	Key string
+	Cwd string
+}
 
 var (
 	ErrUnavailable = errors.New("terminal unavailable: tmux is not installed")
@@ -45,9 +81,10 @@ func (e execRunner) runStdin(in string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// Manager binds one tmux window to each conversation.
+// Manager binds one tmux window to each key.
 type Manager struct {
 	runner    runner
+	socket    string
 	shell     string
 	available bool
 	mu        sync.Mutex
@@ -65,11 +102,12 @@ func New(tmuxBin, socket, shell string, logger *slog.Logger) *Manager {
 	}
 	path, err := exec.LookPath(tmuxBin)
 	if err != nil {
-		logger.Info("session terminal disabled", "reason", err)
+		logger.Info("terminal disabled", "reason", err)
 		return &Manager{shell: shell, seen: map[string]*recentRequests{}}
 	}
 	return &Manager{
 		runner:    execRunner{bin: path, socket: socket},
+		socket:    socket,
 		shell:     shell,
 		available: true,
 		seen:      map[string]*recentRequests{},
@@ -103,6 +141,7 @@ func (m *Manager) Open(id, cwd string, cols, rows int) error {
 		return fmt.Errorf("open terminal: %w", err)
 	}
 	_, _ = m.runner.run("set-window-option", "-t", target(id), "automatic-rename", "off")
+	_, _ = m.runner.run("set-window-option", "-t", target(id), cwdOption, cwd)
 	return m.resizeLocked(id, cols, rows)
 }
 
@@ -113,6 +152,20 @@ func (m *Manager) Has(id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.hasLocked(id)
+}
+
+// AttachCommand is what a person types to look at a shell in tmux itself.
+func (m *Manager) AttachCommand(key string) string {
+	return "tmux -L " + shellQuote(m.socket) + " attach -t " + shellQuote(target(key))
+}
+
+func (m *Manager) List() []Entry {
+	if !m.Available() {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listLocked()
 }
 
 // Capture returns the rendered pane. A failed capture checks whether the
@@ -186,8 +239,7 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 	return m.resizeLocked(id, cols, rows)
 }
 
-// Close destroys only this session's window. Other session terminals on the
-// dedicated tmux server are unaffected.
+// Close destroys only this key's window.
 func (m *Manager) Close(id string) error {
 	if !m.Available() {
 		return ErrUnavailable
@@ -232,16 +284,29 @@ func (m *Manager) resizeLocked(id string, cols, rows int) error {
 }
 
 func (m *Manager) hasLocked(id string) bool {
-	out, err := m.runner.run("list-windows", "-t", sessionName, "-F", "#{window_name}")
-	if err != nil {
-		return false
-	}
-	for _, name := range strings.Split(strings.TrimSpace(out), "\n") {
-		if strings.TrimSpace(name) == id {
+	for _, e := range m.listLocked() {
+		if e.Key == id {
 			return true
 		}
 	}
 	return false
+}
+
+func (m *Manager) listLocked() []Entry {
+	// A space separates the two: tmux rewrites control characters in its
+	// output, and a window name never holds a space.
+	out, err := m.runner.run("list-windows", "-t", sessionName, "-F", "#{window_name} #{"+cwdOption+"}")
+	if err != nil {
+		return nil
+	}
+	var entries []Entry
+	for _, line := range strings.Split(out, "\n") {
+		name, cwd, _ := strings.Cut(line, " ")
+		if name != "" {
+			entries = append(entries, Entry{Key: name, Cwd: cwd})
+		}
+	}
+	return entries
 }
 
 func (m *Manager) sessionExistsLocked() bool {

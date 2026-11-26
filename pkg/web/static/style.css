@@ -56,13 +56,6 @@
    * wins before the system-monospace fallback. */
   --term-font: "Sarasa Fixed SC", "Sarasa Fixed TC", "Sarasa Fixed HC", "Sarasa Fixed J", "Sarasa Fixed K", ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* Terminal panel: always dark, in both themes */
-  --term-bg: #111111;
-  --term-fg: #d0d0d0;
-  --term-muted: #939393;
-  --term-border: #353535;
-  --term-seam: #262626;
-  --term-hover: #1b1b1b;
 
   /* Semantic */
   --danger: #cf222e;
@@ -123,7 +116,7 @@
 
 /* The UA's [hidden]{display:none} loses to any author display rule, so every
  * class with a display of its own silently stops honouring the attribute. This
- * has bitten .term-panel, .term-ctrl-menu and .new-cwd-field; one rule ends
+ * has bitten .term-ctrl-menu and .new-cwd-field; one rule ends
  * the category. */
 [hidden] { display: none !important; }
 
@@ -417,6 +410,7 @@ body {
   align-items: center;
   gap: 0.4rem;
 }
+.terminals-cwd { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
 .cwd-label-text {
   min-width: 0;
   white-space: nowrap;
@@ -444,8 +438,9 @@ body {
 .main-wrap {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  /* Header over one cell that main and the terminal layer share. */
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   height: 100dvh;
   margin-left: min(320px, 30vw);
   transition: margin-left 0.15s ease;
@@ -488,7 +483,7 @@ body {
 .session-id, .session-cwd, .subtitle-focus { flex-shrink: 0; }
 .session-id, .subtitle-focus { margin-left: auto; }
 .main-wrap > main {
-  flex: 1;
+  grid-area: 2 / 1;
   min-height: 0;
   overflow: hidden;
   display: flex;
@@ -1467,7 +1462,6 @@ pre.raw-markdown {
  * accent send button. State shows via text color: amber under auto approval,
  * dark red under full, accent for an open terminal. */
 .approval-toggle,
-.term-toggle,
 .upload-btn {
   display: inline-flex;
   align-items: center;
@@ -1482,10 +1476,8 @@ pre.raw-markdown {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 .approval-toggle:hover,
-.term-toggle:hover,
 .upload-btn:hover { background: var(--bg-hover); }
 .approval-toggle:disabled,
-.term-toggle:disabled,
 .upload-btn:disabled { opacity: 0.6; cursor: progress; }
 .upload-btn.uploading { opacity: 1; }
 .upload-btn.uploading .t-icon {
@@ -1512,29 +1504,56 @@ pre.raw-markdown {
 .approval-menu .config-row { white-space: normal; }
 .approval-menu .approval-name { display: block; }
 .approval-menu .approval-desc { display: block; color: var(--text-faint); font-size: var(--font-sm); }
-/* Accent while the shell is open, including background state. */
-.term-toggle[aria-pressed="true"],
-.term-toggle[aria-pressed="mixed"] { color: var(--accent); }
 /* Glyph shows at every width; the full word (.t-full) is a desktop bonus,
  * dropped on phones. Always-on glyph = no breakpoint toggle, no cascade trap. */
 @media (max-width: 720px) { .t-full { display: none; } }
 
-/* ----- Session shell terminal ------------------------------------------ */
-.term-panel {
+/* ----- Terminal layer ---------------------------------------------------
+ * Covers the session view below the page header and leaves the sidebar alone;
+ * where the sidebar is a drawer, that is the whole screen. */
+.terminal-layer {
+  grid-area: 2 / 1;  /* over main, see .main-wrap */
+  min-height: 0;
+  z-index: 40;       /* above the composer and the drop-a-file overlay */
   display: flex;
   flex-direction: column;
-  margin-bottom: 0.5rem;
-  position: relative;  /* anchor for the ctrl-chord popover */
+  background: var(--bg-canvas);
+  font-size: var(--font-lg);
 }
-/* detail.js replaces this fallback height with the measured row count. */
+.terminal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* Edge to edge, up to .chat-area's 960px column; a wider window centres it. */
+  padding-inline: max(0px, calc((100% - 960px) / 2));
+  box-sizing: border-box;
+}
+/* The wrapper anchors the corner button, which stays put while the screen scrolls. */
+.term-screen-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.terminal-hide {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: none;
+  background: var(--code-block-bg);
+  color: var(--code-block-text);
+  font-size: var(--glyph-lg);
+  line-height: 1;
+  opacity: 0.4;
+  cursor: pointer;
+}
+.terminal-hide:hover,
+.terminal-hide:focus-visible { opacity: 1; }
 .term-screen {
-  height: 11rem;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 0.4rem 0.6rem;
-  background: var(--term-bg);
-  border: 1px solid var(--border);
-  border-bottom: none;
-  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--code-block-bg);
 }
 .term-grid {
   /* The pane is sized to the viewer's width on expand, so normal lines fill
@@ -1547,80 +1566,26 @@ pre.raw-markdown {
   font-family: var(--term-font);
   font-size: var(--term-size);
   line-height: 1.25;
-  color: var(--term-fg);
+  color: var(--code-block-text);
 }
 /* Status messages ("connecting…", "terminal closed") wrap within the box. */
-.term-grid.muted { color: var(--term-muted); white-space: pre-wrap; width: auto; max-width: 100%; }
-.term-keys {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);  /* one row; columns shrink to fit narrow phones */
-  gap: 0.4rem;
-  margin-top: 0.4rem;
-}
-#term-ctrl-toggle[aria-expanded="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-/* Overlay the ctrl-key menu so it does not reflow the terminal. */
-.term-ctrl-menu {
-  position: absolute;
-  left: 0;
-  bottom: 2.6rem;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  max-height: 60vh;   /* short viewports (landscape phone): scroll, don't clip */
-  overflow-y: auto;
-  padding: 0.25rem;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 4px 12px var(--shadow-modal);
-}
-.term-ctrl-menu button {
-  padding: 0.35rem 0.9rem;
-  border: none;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--text);
-  font-family: var(--term-font);
-  font-size: var(--font-input);
-  text-align: left;
-  cursor: pointer;
-}
-.term-ctrl-menu button:hover { background: var(--bg-hover); }
-.term-keys button {
-  min-width: 0;          /* let the grid column shrink below content width */
-  min-height: 2rem;      /* finger-friendly tap target */
-  font-size: var(--font-input);       /* ≥16px keeps one font set; tappable on mobile */
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  border: 1px solid var(--border);
-  background: var(--bg-raised);
-  color: var(--text);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-.term-keys button:hover,
-.term-keys button:active { background-image: linear-gradient(var(--bg-hover), var(--bg-hover)); }
-.term-keys button.term-key-err,
-.term-ctrl-menu button.term-key-err { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
-/* Command line joined to the terminal screen. */
+.term-grid.muted { opacity: 0.6; white-space: pre-wrap; width: auto; max-width: 100%; }
+/* The screen is a code block; the command line and keys are the app's raised surface. */
 .term-input-row {
   box-sizing: border-box;
   width: 100%;
   display: flex;
   gap: 0.5rem;
-  align-items: center;
-  padding: 0.25rem 0.4rem 0.25rem 0.6rem;
-  background: var(--term-bg);
-  border: 1px solid var(--border);
-  border-top: 1px solid var(--term-seam);  /* faint internal seam below the screen */
-  border-radius: 0 0 var(--radius) var(--radius);
+  align-items: stretch;
+  background: var(--bg-raised);
+  border-top: 1px solid var(--border-muted);  /* faint internal seam below the screen */
 }
 .term-prompt {
+  align-self: center;
+  padding-left: 0.6rem;
   font-family: var(--term-font);
   font-size: var(--font-input);
-  color: #7ee787;
+  color: var(--live-dot);
   user-select: none;
 }
 .term-input-row textarea {
@@ -1630,27 +1595,91 @@ pre.raw-markdown {
   font-family: var(--term-font);
   font-size: var(--font-input);
   line-height: 1.35;
-  padding: 0.3rem 0;
+  padding: 0.55rem 0;
   border: none;
   background: transparent;
-  color: var(--term-fg);
+  color: var(--text);
 }
 .term-input-row textarea:focus { outline: none; }
-.term-input-row textarea::placeholder { color: var(--term-muted); }
-.term-input-row button {
-  align-self: center;
-  padding: 0.2rem 0.6rem;
-  min-width: 3.5rem;
-  font-size: var(--font-input);
-  border: 1px solid var(--term-border);
-  border-radius: var(--radius);
+.term-input-row textarea::placeholder { color: var(--text-faint); }
+.term-input-row .terminal-run { flex: 0 0 calc(100% / 8); }  /* the width of the key cell below it */
+/* One row of square cells, divided by seams rather than drawn as buttons. */
+.term-keys {
+  position: relative;  /* anchor for the ctrl-key menu */
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));  /* columns shrink to fit narrow phones */
+  background: var(--bg-raised);
+  border-top: 1px solid var(--border-muted);
+  /* The bottom edge of the screen: clear a phone's home indicator. */
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.term-key {
+  min-width: 0;
+  min-height: 2.25rem;  /* finger-friendly tap target */
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--border-muted);
+  border-bottom: 1px solid var(--border-muted);  /* closes the cells above a phone's home-indicator strip */
+  border-radius: 0;
   background: transparent;
-  color: var(--term-fg);
+  color: var(--text);
+  font-size: var(--font-input);
+  font-family: var(--term-font);
+  white-space: nowrap;
   cursor: pointer;
 }
-.term-input-row button:hover { background: var(--term-hover); }
-.term-input-row button:disabled { opacity: 0.6; cursor: progress; }
-
+.term-key:hover,
+.term-key:active { background: var(--bg-hover); }
+.term-key.term-key-err,
+.terminal-run.term-key-err { background: var(--danger-fill); color: #fff; }
+.term-keys .term-key:first-of-type { border-left: none; }
+#term-ctrl-toggle[aria-expanded="true"] { background: var(--bg-hover); color: var(--accent); }
+/* Opens over the screen, so showing it does not reflow the terminal. */
+.term-ctrl-menu {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: calc(100% / 8);
+  max-height: 60vh;   /* short viewports (landscape phone): scroll, don't clip */
+  overflow-y: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-left: none;
+}
+.term-ctrl-menu button {
+  padding: 0.45rem 0.9rem;
+  border: none;
+  border-top: 1px solid var(--border-muted);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-family: var(--term-font);
+  font-size: var(--font-input);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.term-ctrl-menu button:first-child { border-top: none; }
+.term-ctrl-menu button:hover:not(:disabled) { background: var(--bg-hover); }
+.term-ctrl-menu .terminal-end { border-top-color: var(--border); color: var(--danger-text); }
+.term-ctrl-menu .terminal-end:disabled { color: var(--text-faint); cursor: default; }
+.terminal-run {
+  min-width: 0;
+  padding: 0;
+  font-size: var(--font-input);
+  font-family: var(--term-font);
+  border: none;
+  border-left: 1px solid var(--border-muted);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.terminal-run:hover { background: var(--bg-hover); }
+.terminal-run:disabled { opacity: 0.6; cursor: progress; }
 .composer-send > button.cancel {
   border-color: var(--danger-fill);
   background: var(--danger-fill);

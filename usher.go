@@ -71,9 +71,9 @@ type Options struct {
 	// PiArgs are extra flags for spawned pi RPC workers.
 	PiArgs []string
 
-	// TmuxSocket is the tmux socket prefix for session terminals.
+	// TmuxSocket is the tmux socket prefix for terminals.
 	TmuxSocket string
-	// TerminalShell is the shell executable for session terminals.
+	// TerminalShell is the shell executable for terminals.
 	TerminalShell string
 
 	// AutoPause stops a session's backend process once it has been idle this
@@ -97,6 +97,8 @@ type Options struct {
 	DisablePush bool
 	// DisableUsherTools leaves usher's own MCP tools off spawned sessions.
 	DisableUsherTools bool
+	// DisableTerminal turns off the per-directory tmux terminal.
+	DisableTerminal bool
 
 	// TelegramBotToken enables the Telegram mirror; `usher serve` reads it
 	// from $TELEGRAM_BOT_TOKEN, never a flag.
@@ -171,8 +173,8 @@ func (o *Options) Flags(fs *flag.FlagSet) {
 		"pi coding-agent sessions directory; the pi backend auto-enables when it exists or pi is installed")
 	fs.Func("pi-args", "extra flags for spawned pi RPC workers (space-separated)",
 		func(s string) error { o.PiArgs = strings.Fields(s); return nil })
-	fs.StringVar(&o.TmuxSocket, "tmux-socket", o.TmuxSocket, "tmux socket prefix for session terminals")
-	fs.StringVar(&o.TerminalShell, "terminal-shell", o.TerminalShell, "shell executable for session terminals")
+	fs.StringVar(&o.TmuxSocket, "tmux-socket", o.TmuxSocket, "tmux socket prefix for terminals")
+	fs.StringVar(&o.TerminalShell, "terminal-shell", o.TerminalShell, "shell executable for terminals")
 	fs.DurationVar(&o.AutoPause, "auto-pause", o.AutoPause,
 		"stop a session's backend process once it has been idle this long (e.g. 10m); it resumes on the next message. "+
 			"A warm Codex process keeps the session from being resumed in another Codex client. 0 keeps processes until evicted")
@@ -190,6 +192,9 @@ func (o *Options) Flags(fs *flag.FlagSet) {
 		"turn off Web Push browser notifications (turn-done + permission prompts). On by default, but "+
 			"inert until a browser opts in (which needs the user's notification-permission grant) — nothing "+
 			"is sent, and no push service is contacted, until then.")
+	fs.BoolVar(&o.DisableTerminal, "disable-terminal", o.DisableTerminal,
+		"turn off the per-directory terminal. On by default wherever tmux is installed. Terminals already "+
+			"running stay on their own tmux server, out of reach, until that server is killed.")
 	fs.BoolVar(&o.DisableUsherTools, "disable-usher-tools", o.DisableUsherTools,
 		"do not register usher's own MCP tools (currently just show_image, which renders an image inline "+
 			"in the web UI) on spawned claude sessions. On by default; the tools self-gate to usher-managed "+

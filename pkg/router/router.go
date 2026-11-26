@@ -987,9 +987,7 @@ func (r *Router) DeleteSession(id string) error {
 	// Release any in-flight turn first so its tail goroutine stops before the
 	// file is pulled out from under it.
 	r.stopLive(id)
-	if r.terminal != nil {
-		_ = r.terminal.Close(id)
-	}
+	r.closeTerminalIfLast(id)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("delete session file: %w", err)
 	}
@@ -1746,76 +1744,147 @@ func (r *Router) SubscribePendingInteractions() (<-chan interaction.Pending, fun
 }
 
 // --- session terminal ----------------------------------------------------
+//
+// A shell belongs to a working directory: every session in it shares one.
+
+// TerminalInfo is one live shell. SessionID is the most recent session in its
+// directory, empty when none is left.
+type TerminalInfo struct {
+	Key       string `json:"key"`
+	Cwd       string `json:"cwd"`
+	SessionID string `json:"session_id,omitempty"`
+	// Attach is the tmux command for a shell no session opens.
+	Attach string `json:"attach,omitempty"`
+}
 
 func (r *Router) TerminalAvailable() bool {
 	return r.terminal != nil && r.terminal.Available()
 }
 
-func (r *Router) HasTerminal(id string) bool {
-	return r.terminal != nil && r.terminal.Has(id)
-}
-
-// OpenTerminal starts or reuses the session's shell window.
-func (r *Router) OpenTerminal(id string, cols, rows int) error {
+// terminalKey resolves a session to its directory's shell. write also refuses
+// read-only subagent transcripts.
+func (r *Router) terminalKey(id string, write bool) (string, core.Session, error) {
 	sess, ok := r.discovery.Get(id)
 	if !ok {
-		return ErrSessionNotFound
+		return "", sess, ErrSessionNotFound
 	}
-	if sess.IsSubagent {
-		return ErrReadOnlySession
+	if write && sess.IsSubagent {
+		return "", sess, ErrReadOnlySession
 	}
+	if r.terminal == nil {
+		return "", sess, terminal.ErrUnavailable
+	}
+	return terminal.Key(sess.Cwd), sess, nil
+}
+
+func (r *Router) HasTerminal(id string) bool {
+	key, _, err := r.terminalKey(id, false)
+	return err == nil && r.terminal.Has(key)
+}
+
+// ListTerminals returns every live shell, including ones whose sessions are
+// archived or gone.
+func (r *Router) ListTerminals() []TerminalInfo {
+	if r.terminal == nil {
+		return nil
+	}
+	entries := r.terminal.List()
+	out := make([]TerminalInfo, 0, len(entries))
+	sessions := r.discovery.List() // most recent first
+	for _, e := range entries {
+		info := TerminalInfo{Key: e.Key, Cwd: e.Cwd}
+		for _, s := range sessions {
+			if terminal.Key(s.Cwd) != e.Key {
+				continue
+			}
+			if info.SessionID == "" || !r.IsArchived(s.ID) {
+				info.SessionID = s.ID
+			}
+			if !r.IsArchived(s.ID) {
+				break
+			}
+		}
+		if info.SessionID == "" {
+			info.Attach = r.terminal.AttachCommand(e.Key)
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// CloseTerminalKey ends a shell by its key, for shells no session reaches.
+func (r *Router) CloseTerminalKey(key string) error {
 	if r.terminal == nil {
 		return terminal.ErrUnavailable
 	}
-	return r.terminal.Open(id, sess.Cwd, cols, rows)
+	if !r.terminal.Has(key) {
+		return terminal.ErrNotOpen
+	}
+	return r.terminal.Close(key)
+}
+
+// OpenTerminal starts or reuses the shell of the session's directory.
+func (r *Router) OpenTerminal(id string, cols, rows int) error {
+	key, sess, err := r.terminalKey(id, true)
+	if err != nil {
+		return err
+	}
+	return r.terminal.Open(key, sess.Cwd, cols, rows)
 }
 
 func (r *Router) CloseTerminal(id string) error {
-	if _, ok := r.discovery.Get(id); !ok {
-		return ErrSessionNotFound
+	key, _, err := r.terminalKey(id, true)
+	if err != nil {
+		return err
 	}
-	if r.terminal == nil {
-		return terminal.ErrUnavailable
-	}
-	return r.terminal.Close(id)
+	return r.terminal.Close(key)
 }
 
 func (r *Router) CaptureTerminal(id string) (string, error) {
-	if r.terminal == nil {
-		return "", terminal.ErrUnavailable
+	key, _, err := r.terminalKey(id, false)
+	if err != nil {
+		return "", err
 	}
-	return r.terminal.Capture(id)
+	return r.terminal.Capture(key)
 }
 
 func (r *Router) SubmitTerminal(id, requestID, text string) error {
-	sess, ok := r.discovery.Get(id)
-	if !ok {
-		return ErrSessionNotFound
+	key, _, err := r.terminalKey(id, true)
+	if err != nil {
+		return err
 	}
-	if sess.IsSubagent {
-		return ErrReadOnlySession
-	}
-	if r.terminal == nil {
-		return terminal.ErrUnavailable
-	}
-	return r.terminal.Submit(id, requestID, text)
+	return r.terminal.Submit(key, requestID, text)
 }
 
 func (r *Router) SendTerminalControl(id string, keys ...string) error {
-	if _, ok := r.discovery.Get(id); !ok {
-		return ErrSessionNotFound
+	key, _, err := r.terminalKey(id, true)
+	if err != nil {
+		return err
 	}
-	if r.terminal == nil {
-		return terminal.ErrUnavailable
-	}
-	return r.terminal.SendControl(id, keys...)
+	return r.terminal.SendControl(key, keys...)
 }
 
 func (r *Router) ResizeTerminal(id string, cols, rows int) error {
-	if r.terminal == nil {
-		return terminal.ErrUnavailable
+	key, _, err := r.terminalKey(id, false)
+	if err != nil {
+		return err
 	}
-	return r.terminal.Resize(id, cols, rows)
+	return r.terminal.Resize(key, cols, rows)
+}
+
+// closeTerminalIfLast ends the shell when id is the last session in its
+// directory, so deleting it does not strand one.
+func (r *Router) closeTerminalIfLast(id string) {
+	key, _, err := r.terminalKey(id, false)
+	if err != nil {
+		return
+	}
+	for _, s := range r.discovery.List() {
+		if s.ID != id && terminal.Key(s.Cwd) == key {
+			return
+		}
+	}
+	_ = r.terminal.Close(key)
 }
 
 // --- hook / interactions -------------------------------------------------

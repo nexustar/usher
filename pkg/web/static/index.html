@@ -49,6 +49,46 @@
     <span class="render-pill" role="radiogroup" aria-label="render mode"><button id="render-pill-md" class="render-pill-opt" type="button" aria-pressed="true">md</button><button id="render-pill-raw" class="render-pill-opt" type="button" aria-pressed="false">raw</button></span>
   </header>
   <main id="root"></main>
+  <section id="terminal-layer" class="terminal-layer" aria-label="Terminal" hidden>
+    <div class="terminal-body">
+      <div class="term-screen-wrap">
+        <div id="term-screen" class="term-screen"><pre id="term-grid" class="term-grid muted"></pre></div>
+        <button id="terminal-hide" class="terminal-hide" type="button" aria-label="hide terminal" title="hide — the terminal keeps running">×</button>
+      </div>
+      <div class="term-input-row">
+        <span class="term-prompt" aria-hidden="true">$</span>
+        <textarea id="term-input" rows="1" placeholder="command…" aria-label="terminal command"
+                  autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="send"></textarea>
+        <button id="term-send" class="terminal-run" type="button">Run</button>
+      </div>
+      <div class="term-keys">
+        <div class="term-ctrl-menu" id="term-ctrl-menu" hidden>
+          <button type="button" data-control="ctrl-c">^C</button>
+          <button type="button" data-control="ctrl-z">^Z</button>
+          <button type="button" data-control="ctrl-d">^D</button>
+          <button type="button" data-control="ctrl-x">^X</button>
+          <button type="button" data-control="ctrl-o">^O</button>
+          <button type="button" data-control="ctrl-w">^W</button>
+          <button type="button" data-control="ctrl-k">^K</button>
+          <button type="button" data-control="ctrl-u">^U</button>
+          <button id="term-end" class="terminal-end" type="button" title="end the terminal and anything running in it">Kill terminal</button>
+        </div>
+        <button type="button" class="term-key" id="term-ctrl-toggle" aria-expanded="false" title="ctrl keys, and kill">Ct<span class="t-full">r</span>l</button>
+        <button type="button" class="term-key" data-control="escape">Esc</button>
+        <button type="button" class="term-key" data-control="tab">Tab</button>
+        <button type="button" class="term-key" data-control="up" aria-label="up">↑</button>
+        <button type="button" class="term-key" data-control="down" aria-label="down">↓</button>
+        <button type="button" class="term-key" data-control="left" aria-label="left">←</button>
+        <button type="button" class="term-key" data-control="right" aria-label="right">→</button>
+        <button type="button" class="term-key" data-control="enter" aria-label="enter">
+          <svg class="icon icon-enter" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M13 3v4.5a2 2 0 0 1-2 2H4M6.5 7 4 9.5 6.5 12"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </section>
 </div>
 <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title" tabindex="-1">
   <header class="settings-dialog-header">

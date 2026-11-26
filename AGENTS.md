@@ -65,7 +65,7 @@ events. Never log prompt or transcript text (`backend.RedactSpawnArgs`).
 - **usher renders conversations; it does not browse the machine.** It may
   dereference references that appear in a transcript (e.g. images shown by a
   tool), but it never offers filesystem navigation or interpretation. The only
-  exception is one tmux shell per conversation, opened in its cwd and limited
+  exception is one tmux shell per working directory, shared by its sessions and limited
   to whole-text input plus fixed control keys. It is not a filesystem API or
   security boundary. Still decided and out of scope:
   file-read or directory-listing endpoints, diff views, syntax highlighting,

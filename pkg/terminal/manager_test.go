@@ -15,6 +15,7 @@ type fakeCall struct {
 type fakeRunner struct {
 	session bool
 	windows []string
+	cwds    map[string]string
 	calls   []fakeCall
 }
 
@@ -33,7 +34,18 @@ func (f *fakeRunner) runStdin(in string, args ...string) (string, error) {
 		if !f.session {
 			return "", errors.New("no server")
 		}
-		return strings.Join(f.windows, "\n") + "\n", nil
+		var b strings.Builder
+		for _, name := range f.windows {
+			b.WriteString(name + " " + f.cwds[name] + "\n")
+		}
+		return b.String(), nil
+	case "set-window-option":
+		if args[3] == cwdOption {
+			if f.cwds == nil {
+				f.cwds = map[string]string{}
+			}
+			f.cwds[strings.TrimPrefix(args[2], sessionName+":")] = args[4]
+		}
 	case "new-session", "new-window":
 		f.session = true
 		for i, arg := range args[:len(args)-1] {
@@ -160,5 +172,42 @@ func TestUnavailableManager(t *testing.T) {
 	}
 	if err := m.Open("id", "/work", 80, 24); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("Open error = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestKey(t *testing.T) {
+	if Key("/work/a") != Key("/work/a/") {
+		t.Error("trailing slash changed the key")
+	}
+	if Key("/work/a") == Key("/other/a") {
+		t.Error("two directories share a key")
+	}
+	for cwd, prefix := range map[string]string{
+		"/Users/wk/lc/usher":               "usher-",
+		"/work/my app.v2":                  "my_app_v2-",
+		"/work/.config":                    "config-",
+		"/work/项目":                         "dir-",
+		"/":                                "dir-",
+		"/work/" + strings.Repeat("x", 40): strings.Repeat("x", 24) + "-",
+	} {
+		key := Key(cwd)
+		if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+8 {
+			t.Errorf("Key(%q) = %q, want %s<8 hex>", cwd, key, prefix)
+		}
+	}
+}
+
+func TestManagerListReportsCwd(t *testing.T) {
+	f := &fakeRunner{}
+	m := testManager(f)
+	if got := m.List(); len(got) != 0 {
+		t.Fatalf("list before open = %v", got)
+	}
+	if err := m.Open(Key("/work/a"), "/work/a", 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	got := m.List()
+	if len(got) != 1 || got[0] != (Entry{Key: Key("/work/a"), Cwd: "/work/a"}) {
+		t.Fatalf("list = %v", got)
 	}
 }
