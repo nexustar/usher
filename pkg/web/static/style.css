@@ -772,7 +772,7 @@ td.id { color: var(--text-faint); }
 }
 /* Mermaid diagrams (pele), colored from the palette so they follow dark mode. */
 .content .diagram { margin: 0.5rem 0; overflow-x: auto; }
-.content .diagram svg { display: block; }
+.content .diagram svg { display: block; cursor: zoom-in; }
 .pele {
   --pele-bg: var(--bg-canvas);
   --pele-fg: var(--text);
@@ -819,8 +819,9 @@ td.id { color: var(--text-faint); }
 .tool-image a.sized { width: min(var(--w) * 1px, 100%, var(--img-cap) * var(--w) / var(--h)); }
 .tool-image a.sized img { width: 100%; max-height: none; }
 
-/* Full-size image overlay: a modal <dialog>. Click anywhere or Esc to close. */
-#img-lightbox {
+/* Full-size image and diagram overlays: modal <dialog>s. An image closes on any
+ * click; a diagram (pele zoom: pinch, double-click, drag) on a click off it or ×. */
+#img-lightbox, #diagram-viewer {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -838,11 +839,32 @@ td.id { color: var(--text-faint); }
   cursor: zoom-out;
 }
 /* Scoped to [open]: an unconditional display would beat the UA's dialog:not([open]). */
-#img-lightbox[open] { display: flex; align-items: flex-start; justify-content: center; }
+#img-lightbox[open], #diagram-viewer[open] { display: flex; align-items: flex-start; justify-content: center; }
 /* margin: auto centers while it fits and collapses to 0 on overflow, so tall images scroll from the top. */
 #img-lightbox img { display: block; margin: auto; max-width: 100%; max-height: 100%; }
 /* Long captures: fit the width and scroll instead of shrinking to fit the height. */
 #img-lightbox.tall img { max-height: none; }
+/* pele zooms inside the dialog, so nothing scrolls; its buttons stack under ×. */
+#diagram-viewer { overflow: hidden; --pele-zoom-top: calc(24px + 2.5rem); }
+#diagram-viewer > svg { margin: auto; cursor: auto; background: var(--bg-canvas); border-radius: var(--radius); }
+/* pele's buttons are a fixed 24px (a 30px column); scale it to the 40px of ×. */
+#diagram-viewer .pele-zoom { transform: scale(1.3333); transform-origin: top right; }
+#diagram-viewer .diagram-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font: inherit;
+  font-size: var(--glyph-lg);
+  line-height: 1;
+  cursor: pointer;
+}
+#diagram-viewer .diagram-close:hover { background: rgba(255, 255, 255, 0.2); }
 .content h1, .content h2, .content h3, .content h4, .content h5, .content h6 {
   margin: 0.6rem 0 0.3rem;
   font-weight: 600;

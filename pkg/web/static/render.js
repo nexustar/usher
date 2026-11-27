@@ -91,14 +91,15 @@ function diagramHTML(token) {
     try {
       // Node ids become element ids, so a per-source prefix keeps them from
       // colliding with the page's own.
+      const prefix = 'd' + hashString(src) + '-';
       const { svg } = pele.render(src, {
-        idPrefix: 'd' + hashString(src) + '-',
+        idPrefix: prefix,
         fontFamily: getComputedStyle(document.body).fontFamily,
         fontSize: 14,
         links: false,
         images: false,
       });
-      html = '<div class="diagram">' + svg + '</div>';
+      html = '<div class="diagram" data-prefix="' + prefix + '">' + svg + '</div>';
     } catch {
       html = false;
     }
@@ -517,6 +518,48 @@ function openLightbox(link) {
   if (!ov.open) ov.showModal();
   ov.scrollTop = 0; // Chrome keeps the scroll offset across close()/showModal()
 }
+
+// ---------- diagram viewer ----------
+// Click a diagram to open it fitted to the screen, zoomable and pannable via
+// pele's zoom (pinch, ctrl/cmd+wheel, double-click, +/-, the corner buttons).
+// Esc resets the zoom first, then closes; a click off the diagram closes.
+function openDiagram(box) {
+  const svg = box.querySelector('svg');
+  if (!svg || !pele) return;
+  let ov = document.getElementById('diagram-viewer');
+  if (!ov) {
+    ov = document.createElement('dialog');
+    ov.id = 'diagram-viewer';
+    ov.addEventListener('click', (e) => {
+      if (!e.target.closest('svg, .pele-zoom')) ov.close();
+    });
+    ov.addEventListener('close', () => {
+      ov.zoom?.destroy();
+      ov.zoom = null;
+      ov.replaceChildren();
+    });
+    document.body.appendChild(ov);
+  }
+  // A second copy of the ids would resolve marker/gradient refs to the inline one.
+  const prefix = box.dataset.prefix;
+  // pele wants the svg first; the close button is for touch, which has no Esc.
+  ov.innerHTML = (prefix ? svg.outerHTML.replaceAll(prefix, 'v' + prefix) : svg.outerHTML) +
+    '<button class="diagram-close" type="button" aria-label="Close diagram">×</button>';
+  const big = ov.firstElementChild;
+  const w = Number(big.getAttribute('width')) || 1;
+  const h = Number(big.getAttribute('height')) || 1;
+  // Fit the screen, upscaling a small diagram at most 2x.
+  big.style.width = `min(100%, calc((100dvh - 4vh) * ${w} / ${h}), ${w * 2}px)`;
+  if (!ov.open) ov.showModal();
+  ov.focus(); // not the close button, which would show a focus ring unasked
+  ov.zoom = pele.enableZoom(ov, { always: true, maxScale: 8 });
+}
+
+document.addEventListener('click', (e) => {
+  const d = e.target.closest('.content .diagram');
+  if (!d || getSelection().toString()) return;
+  openDiagram(d);
+});
 
 document.addEventListener('click', (e) => {
   const a = e.target.closest('.tool-image a, .markdown-image a');

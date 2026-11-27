@@ -9,7 +9,7 @@
 //     another, so a page must never mix a new file with an old one; the server
 //     answers "unchanged" cheaply. The cache is only what loads offline.
 
-const CACHE = 'usher-shell-v5';
+const CACHE = 'usher-shell-v6';
 const SHELL = [
   '/',
   '/index.html',
