@@ -613,7 +613,9 @@ export async function showNewSession(opts = {}) {
       if (!profile || model !== (profile.model || '')) request.model = model;
       // "default" overrides an agent's effort.
       if (profile ? effort !== (profile.effort || '') : effort) request.effort = effort || 'default';
-      if (approval && (!profile || approval !== (profile.approval || ''))) request.approval = approval;
+      // "ask" overrides an agent's approval the chosen backend lacks, which
+      // updateApproval cleared.
+      if (profile ? approval !== (profile.approval || '') : approval) request.approval = approval || 'ask';
       const res = await fetch('/api/v1/sessions', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
