@@ -237,7 +237,12 @@ func (d *Discovery) ingest(path string, whole bool) {
 					existing.Runtime.ContextTokens = meta.Runtime.ContextTokens
 				}
 			} else if existing.Backend != "claude" || existing.Runtime.ContextWindow == 0 {
+				window := existing.Runtime.ContextWindow
 				existing.Runtime = meta.Runtime
+				// agy's transcript has no window; only its live usage reports one.
+				if existing.Backend == "agy" && existing.Runtime.ContextWindow == 0 {
+					existing.Runtime.ContextWindow = window
+				}
 			}
 			if moved && meta.Cwd != "" {
 				existing.Cwd = meta.Cwd

@@ -20,7 +20,7 @@ type UsageWindow struct {
 // Account is who the CLI is signed in as, from its own status check.
 type Account struct {
 	SignedIn bool   `json:"signed_in"`
-	Method   string `json:"method,omitempty"` // e.g. claude.ai, chatgpt, apiKey
+	Method   string `json:"method,omitempty"` // e.g. claude.ai, chatgpt, google, apiKey
 	Email    string `json:"email,omitempty"`
 	Plan     string `json:"plan,omitempty"`
 	// When the CLI will need signing in again; zero when it doesn't say.

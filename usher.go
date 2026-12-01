@@ -70,6 +70,10 @@ type Options struct {
 	PiSessionsDir string
 	// PiArgs are extra flags for spawned pi RPC workers.
 	PiArgs []string
+	AgyCmd string
+	// AgySessionsDir is Antigravity CLI's brain directory, where it logs
+	// each conversation.
+	AgySessionsDir string
 
 	// TmuxSocket is the tmux socket prefix for terminals.
 	TmuxSocket string
@@ -142,6 +146,8 @@ func DefaultOptions() Options {
 		CodexSessionsDir:  defaultCodexSessionsDir(),
 		PiCmd:             defaultPiCmd(),
 		PiSessionsDir:     defaultPiSessionsDir(),
+		AgyCmd:            defaultAgyCmd(),
+		AgySessionsDir:    defaultAgySessionsDir(),
 		TmuxSocket:        "usher",
 		TerminalShell:     defaultTerminalShell(),
 		AppName:           "usher",
@@ -173,6 +179,9 @@ func (o *Options) Flags(fs *flag.FlagSet) {
 		"pi coding-agent sessions directory; the pi backend auto-enables when it exists or pi is installed")
 	fs.Func("pi-args", "extra flags for spawned pi RPC workers (space-separated)",
 		func(s string) error { o.PiArgs = strings.Fields(s); return nil })
+	fs.StringVar(&o.AgyCmd, "agy", o.AgyCmd, "path to the agy binary (Antigravity CLI backend)")
+	fs.StringVar(&o.AgySessionsDir, "agy-sessions-dir", o.AgySessionsDir,
+		"Antigravity CLI conversation directory; the agy backend auto-enables when it exists or agy is installed")
 	fs.StringVar(&o.TmuxSocket, "tmux-socket", o.TmuxSocket, "tmux socket prefix for terminals")
 	fs.StringVar(&o.TerminalShell, "terminal-shell", o.TerminalShell, "shell executable for terminals")
 	fs.DurationVar(&o.AutoPause, "auto-pause", o.AutoPause,
@@ -308,6 +317,28 @@ func defaultPiSessionsDir() string {
 		return filepath.Join(dir, "sessions")
 	}
 	return filepath.Join(home, ".pi", "agent", "sessions")
+}
+
+func defaultAgySessionsDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+}
+
+// defaultAgyCmd prefers the installer's ~/.local/bin, which a service's PATH
+// usually lacks.
+func defaultAgyCmd() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "agy"
+	}
+	installed := filepath.Join(home, ".local", "bin", "agy")
+	if info, statErr := os.Stat(installed); statErr == nil && !info.IsDir() {
+		return installed
+	}
+	return "agy"
 }
 
 func defaultPiCmd() string {

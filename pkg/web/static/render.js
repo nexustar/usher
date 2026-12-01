@@ -473,6 +473,8 @@ export function statusDot(status) {
 // codex: 6 outward 144deg arcs (radius 3.68) joining hexagon vertices on a
 //   radius-7 circle, filled, tilted 15deg clockwise.
 // pi: official press-kit pixel badge, adapted to currentColor.
+// agy: a filled arch, its sides curving in to a rounded apex over a
+//   hollowed base.
 export const BACKEND_MARKS = {
   claude: '<g stroke="currentColor" stroke-width="2.1" stroke-linecap="round">'
     + '<line x1="12" y1="12" x2="12.84" y2="2.44"/><line x1="12" y1="12" x2="18.30" y2="4.75"/>'
@@ -486,6 +488,7 @@ export const BACKEND_MARKS = {
   pi: '<path fill="currentColor" fill-rule="evenodd" d="M4.96 4.96H15.52V12H12V15.52H8.48V19.04H4.96Z'
     + 'M8.48 8.48V12H12V8.48Z"/>'
     + '<path fill="currentColor" d="M15.52 12H19.04V19.04H15.52Z"/>',
+  agy: '<path fill="currentColor" d="M12 4.5C14.6 4.5 17 11 20.2 18.6C20.6 19.6 19.8 20.4 18.9 19.9C16.8 16.8 14.5 15.0 12 15.0S7.2 16.8 5.1 19.9C4.2 20.4 3.4 19.6 3.8 18.6C7 11 9.4 4.5 12 4.5Z"/>',
 };
 
 // Unknown/empty backend falls back to claude, mirroring the router default.

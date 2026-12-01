@@ -15,6 +15,7 @@ const (
 	claudeReleasesURL = "https://downloads.claude.ai/claude-code-releases/"
 	codexReleaseURL   = "https://api.github.com/repos/openai/codex/releases/latest"
 	piReleaseURL      = "https://pi.dev/api/latest-version"
+	agyReleaseURL     = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest"
 )
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -58,6 +59,14 @@ func Pi(cmd string) Spec {
 	return Spec{Name: "pi", Cmd: cmd, UpdateArgs: []string{"update", "--self"},
 		Latest: func(ctx context.Context) (string, error) {
 			return latestField(ctx, piReleaseURL, "version")
+		}}
+}
+
+// Agy is the Antigravity CLI, whose releases are tagged on its public repo.
+func Agy(cmd string) Spec {
+	return Spec{Name: "agy", Cmd: cmd, UpdateArgs: []string{"update"},
+		Latest: func(ctx context.Context) (string, error) {
+			return latestField(ctx, agyReleaseURL, "tag_name")
 		}}
 }
 

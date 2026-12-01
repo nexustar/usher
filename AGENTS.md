@@ -30,8 +30,9 @@ Running usher to check a change is fine, but the maintainer's own instance
 serves real sessions on the default port. Never disturb it:
 
 - Give a throwaway instance a spare port and its own `--data-dir`,
-  `--claude-sessions-dir`, `--codex-sessions-dir` and `--pi-sessions-dir`; any flag
-  left at its default is shared with the live instance.
+  `--claude-sessions-dir`, `--codex-sessions-dir`, `--pi-sessions-dir` and
+  `--agy-sessions-dir`; any flag left at its default is shared with the live
+  instance.
 - Stop it by the PID you started, never `pkill`/`killall` by name — that
   matches the maintainer's `usher serve` too.
 

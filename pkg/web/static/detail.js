@@ -7,7 +7,7 @@ import {
   isNearBottom, markViewing, setCurrentES,
   restoreDraft, clearDraft, growPrompt,
   registerRefreshSubtitle, fetchBackends, patchSession, copyText,
-  imeKey,
+  imeKey, backendName,
 } from './state.js';
 import {
   renderMarkdown, appendChatMessage, renderToolPart,
@@ -419,7 +419,7 @@ export async function showNewSession(opts = {}) {
   // Choice lists double as display names; an id outside the catalog (an agent
   // pinning something not installed) still renders, marked unavailable.
   const backendChoices = () => {
-    const choices = backends.map(b => ({id: b, display_name: b.charAt(0).toUpperCase() + b.slice(1)}));
+    const choices = backends.map(b => ({id: b, display_name: backendName(b)}));
     if (backend && !choices.some(c => c.id === backend)) {
       choices.push({id: backend, display_name: backend + ' (unavailable)'});
     }
@@ -452,7 +452,8 @@ export async function showNewSession(opts = {}) {
     // Named agents show their name until edited; the menu's check still marks them.
     const asName = agentName && agentName !== 'default' && runs() === applied;
     configBtn.innerHTML = asName ? `<span class="picker-model">${esc(agentName)}</span>`
-      : `<span class="picker-backend">[${esc(displayName(backendChoices(), backend))}]</span>` +
+      // The label keeps the short id: it shares one line with the model.
+      : `<span class="picker-backend">[${esc((backend || '').charAt(0).toUpperCase() + (backend || '').slice(1))}]</span>` +
         `<span class="picker-model">${esc(displayName(modelChoices(), model))}</span>` +
         (effort ? `<span class="picker-effort">${esc(effort)}</span>` : '');
   };
@@ -612,7 +613,9 @@ export async function showNewSession(opts = {}) {
       if (!profile || model !== (profile.model || '')) request.model = model;
       // "default" overrides an agent's effort.
       if (profile ? effort !== (profile.effort || '') : effort) request.effort = effort || 'default';
-      if (approval && (!profile || approval !== (profile.approval || ''))) request.approval = approval;
+      // "ask" overrides an agent's approval the chosen backend lacks, which
+      // updateApproval cleared.
+      if (profile ? approval !== (profile.approval || '') : approval) request.approval = approval || 'ask';
       const res = await fetch('/api/v1/sessions', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -1262,7 +1265,7 @@ export async function showRouter(fresh) {
         : option('default', 'Default');
     };
     backendEl.innerHTML = catalog.backends
-      .map(b => option(b, b.charAt(0).toUpperCase() + b.slice(1), saved('usher.routerBackend'))).join('');
+      .map(b => option(b, backendName(b), saved('usher.routerBackend'))).join('');
     fillModels(saved('usher.routerModel.' + backendEl.value));
     // Both segments wear the backend's colour, as the new-session picker does.
     const picker = document.getElementById('router-model-picker');
