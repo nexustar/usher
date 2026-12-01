@@ -75,11 +75,11 @@ Each session has an approval — who answers its approval requests — kept in
 `sessions.json`; a session without one asks, as both CLIs do by default. Set
 one on the default agent to start new sessions elsewhere:
 
-| Approval | Claude | Codex | pi |
-|---|---|---|---|
-| `ask` | you, in `default` | you | you |
-| `auto` | its classifier, in `auto` | its `auto_review` reviewer | — |
-| `full` | usher allows each one | usher allows each one | usher allows each one |
+| Approval | Claude | Codex | pi | agy |
+|---|---|---|---|---|
+| `ask` | you, in `default` | you | you | you |
+| `auto` | its classifier, in `auto` | its `auto_review` reviewer | — | — |
+| `full` | usher allows each one | usher allows each one | usher allows each one | usher allows each one |
 
 An approval changes who answers, not what the agent may do: Codex's sandbox stays
 what its config and flags make it. Claude switches at once, Codex from its
@@ -130,6 +130,8 @@ you would not run code from, or put usher in a container first.
   also gives an undecided project the workspace-write sandbox instead of the
   read-only one.
 - **pi** workers start with `--approve`.
+- **agy** (Antigravity CLI) runs `agy acp` with no trust override; its own
+  permission settings decide what it asks through ACP.
 
 Nothing is written to the agents' own trust stores, so running them in a
 terminal behaves as before. A project you marked untrusted there —

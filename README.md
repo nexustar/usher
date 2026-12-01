@@ -2,14 +2,14 @@
 
 *Unified Session Hub for Extended Reach.*
 
-Drive Claude Code, Codex, and pi sessions from any browser — including your
+Drive Claude Code, Codex, pi, and Antigravity CLI sessions from any browser — including your
 phone.
 
 <p align="center">
   <img src="docs/screenshot.png" alt="usher dashboard" width="830">
 </p>
 
-usher brings the Claude Code, Codex, and pi sessions on your machine into one
+usher brings the Claude Code, Codex, pi, and Antigravity CLI sessions on your machine into one
 hub, accessible from a browser or supported messaging app. There is nothing to
 import or migrate: sessions started in a terminal or IDE appear automatically
 and remain available through their native agents. Native transcripts remain the
@@ -22,7 +22,8 @@ source of truth; usher keeps only its own lightweight metadata.
   own session store, and every session remains usable through its original
   agent without usher.
 - **Keep the native agents.** usher drives the official Claude Code and Codex
-  CLIs, plus pi, instead of reimplementing their agent loops.
+  CLIs, plus pi and Antigravity CLI (over its ACP server), instead of
+  reimplementing their agent loops.
 - **Work from any device.** Start a task at your desk, follow it from your phone,
   send a follow-up, or handle a permission request. The web UI installs as a
   PWA on desktop and mobile.
@@ -40,7 +41,8 @@ source of truth; usher keeps only its own lightweight metadata.
 ## Quick start
 
 You need at least one supported agent installed, signed in, and run once:
-Claude Code, Codex, or pi. The optional terminal also needs `tmux`.
+Claude Code, Codex, pi, or Antigravity CLI (`agy`). The optional terminal also
+needs `tmux`.
 On Windows, run usher inside
 [WSL](https://learn.microsoft.com/en-us/windows/wsl/install).
 
@@ -99,7 +101,7 @@ flowchart LR
   clients["browser · PWA · IM"]
   subgraph host["your machine"]
     usher["usher<br/>web UI · router · permissions"]
-    drivers["backend protocols<br/>Claude · Codex · pi"]
+    drivers["backend protocols<br/>Claude · Codex · pi · agy"]
     logs[("native session transcripts")]
     shells["per-directory tmux shells"]
   end

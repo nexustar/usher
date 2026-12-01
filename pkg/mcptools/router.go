@@ -118,7 +118,7 @@ func RouterTools() []Tool {
 					"description": "A named set of session defaults the user configured: backend, model, cwd and more. " +
 						"Only when the user names one; an unknown name fails with the names there are. " +
 						"cwd, backend, model and effort given alongside override the agent's."},
-				"backend": map[string]any{"type": "string", "enum": []string{"claude", "codex", "pi"}, "description": onRequest},
+				"backend": map[string]any{"type": "string", "enum": []string{"claude", "codex", "pi", "agy"}, "description": onRequest},
 				"model":   map[string]any{"type": "string", "description": onRequest},
 				"effort":  map[string]any{"type": "string", "description": "Reasoning effort, such as low or high. " + onRequest},
 			}, "initial_message"),

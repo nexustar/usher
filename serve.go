@@ -20,6 +20,7 @@ import (
 
 	"github.com/nexustar/usher/pkg/agentprofile"
 	"github.com/nexustar/usher/pkg/agentupdate"
+	"github.com/nexustar/usher/pkg/agy"
 	"github.com/nexustar/usher/pkg/api"
 	"github.com/nexustar/usher/pkg/auth"
 	"github.com/nexustar/usher/pkg/backend"
@@ -351,6 +352,20 @@ func assemble(ctx context.Context, o Options) (*Server, error) {
 		logger.Info("pi backend enabled", "sessions_dir", dir)
 		checkCLI("pi", o.PiCmd, o.ReadOnly, logger)
 	}
+	var agyIndex *agy.Index
+	if dir := o.AgySessionsDir; sessionsDir(dir, o.AgyCmd, logger) {
+		agyIndex = agy.NewIndex(o.AgyCmd, logger)
+		agyModels := agy.Models{Path: filepath.Join(o.DataDir, "agy-models.json")}
+		agyRuntime := agy.NewRuntime(o.AgyCmd, dir, o.MaxLiveSessions, agyModels, agyIndex, h, logger)
+		agyRuntime.SetAutoPause(o.AutoPause)
+		updateSpecs = append(updateSpecs, agentupdate.Agy(o.AgyCmd))
+		add("agy", backend.Backend{
+			CLI: o.AgyCmd, Runtime: agyRuntime, Transcript: agy.Transcript{}, Source: agy.NewSource(dir, agyIndex),
+			Models: agyModels, Replier: agy.Transcript{},
+		})
+		logger.Info("agy backend enabled", "sessions_dir", dir)
+		checkCLI("agy", o.AgyCmd, o.ReadOnly, logger)
+	}
 
 	if o.Backends != nil {
 		added, err := o.Backends(Env{Options: o, HookSocket: hookSock, Interactions: h, Logger: logger})
@@ -385,6 +400,24 @@ func assemble(ctx context.Context, o Options) (*Server, error) {
 	d, err := discovery.NewMulti(logger, sources...)
 	if err != nil {
 		return nil, err
+	}
+	if agyIndex != nil {
+		// agy's conversation list fills in cwds and titles after discovery
+		// first reads a transcript.
+		agyIndex.SetOnChange(func(ids []string) {
+			changed := map[string]bool{}
+			for _, id := range ids {
+				changed[id] = true
+			}
+			// A subagent takes its parent's cwd.
+			for _, s := range d.ListAll() {
+				if changed[s.ID] || (s.IsSubagent && changed[s.ParentID]) {
+					if path, ok := d.Path(s.ID); ok {
+						d.Upsert(path)
+					}
+				}
+			}
+		})
 	}
 	if claudeRuntime, ok := backends["claude"].Runtime.(*sender.Sender); ok {
 		claudeRuntime.SetScheduled(func(id string) bool {

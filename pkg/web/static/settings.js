@@ -290,7 +290,7 @@ function usageCardHTML(b) {
   const acct = b.usage?.account;
   const known = acct || b.usage;
   const signedIn = acct ? acct.signed_in : Boolean(b.usage);
-  const subscribed = !acct || ['claude.ai', 'chatgpt'].includes(acct.method);
+  const subscribed = !acct || ['claude.ai', 'chatgpt', 'google'].includes(acct.method);
   const plan = signedIn && subscribed && !pending ? acct?.plan || b.usage?.plan : '';
   // The account itself reads as text; a bare state stays a hint.
   let state = acct?.email || 'Signed in';
