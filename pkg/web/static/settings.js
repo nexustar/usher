@@ -15,7 +15,7 @@
 // column is visible is left entirely to CSS — no viewport branching here, so
 // there is nothing to re-run on resize or rotate.
 
-import { esc, getLastSessions, recentCwds, fetchBackends, formatArgs, parseArgs, APPROVALS, copyText } from './state.js';
+import { esc, getLastSessions, recentCwds, fetchBackends, formatArgs, parseArgs, APPROVALS, copyText, backendName } from './state.js';
 import { bindPushToggle } from './push.js';
 import { attachCwdPicker, icon } from './widgets.js';
 
@@ -282,7 +282,7 @@ function renderUsage() {
 // that account's limits or the sign-in in progress.
 function usageCardHTML(b) {
   const n = esc(b.name);
-  const name = b.name.charAt(0).toUpperCase() + b.name.slice(1);
+  const name = backendName(b.name);
   const starting = startingLogins.has(b.name) || b.login?.state === 'starting';
   const pending = starting || b.login?.state === 'pending';
   // Who is signed in comes from the CLI's own status check; without one, limits
@@ -511,7 +511,7 @@ function updateHint(a) {
 }
 
 function updateRowHTML(a) {
-  const name = a.name === 'claude' ? 'Claude Code' : a.name.charAt(0).toUpperCase() + a.name.slice(1);
+  const name = backendName(a.name, true);
   const action = a.updating || a.update_available
     ? `<button class="settings-row-action" type="button" data-update="${esc(a.name)}"${a.updating ? ' disabled' : ''}>${a.updating ? 'Updating…' : 'Update'}</button>`
     : '';
@@ -572,7 +572,7 @@ function optionsHTML(rows, selected) {
 // legal over the API and in a hand-edited file, where it means "inherit", but
 // offering that as a picker row invents a third state nothing else has.
 function backendOptions(selected) {
-  const rows = backends.map(name => ({value: name, label: name.charAt(0).toUpperCase() + name.slice(1)}));
+  const rows = backends.map(name => ({value: name, label: backendName(name)}));
   if (selected && !backends.includes(selected)) {
     rows.push({value: selected, label: selected + ' (unavailable)'});
   }

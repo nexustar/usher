@@ -298,6 +298,13 @@ export function parseArgs(text) {
   return args;
 }
 
+// backendName is a backend's product name; the CLI is the installed program.
+const BACKEND_NAMES = {agy: 'Antigravity'};
+const CLI_NAMES = {claude: 'Claude Code', agy: 'Antigravity CLI'};
+export function backendName(id, cli = false) {
+  return (cli && CLI_NAMES[id]) || BACKEND_NAMES[id] || id.charAt(0).toUpperCase() + id.slice(1);
+}
+
 export function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'

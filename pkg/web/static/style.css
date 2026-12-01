@@ -45,6 +45,7 @@
   --claude: #af4f31;
   --codex: #5e64c2;
   --pi: #09090b;
+  --agy: #9b45c9;
 
   /* Code */
   --inline-code-bg: #e7e7e9;
@@ -1035,6 +1036,7 @@ button.session-usage:hover { background: var(--bg-hover); }
 }
 button.session-usage[data-backend="codex"] .usage-model { color: var(--codex); }
 button.session-usage[data-backend="pi"] .usage-model { color: var(--pi); }
+button.session-usage[data-backend="agy"] .usage-model { color: var(--agy); }
 .usage-effort { white-space: nowrap; margin-left: 0.4rem; color: var(--text-faint); }
 .usage-model:empty,
 .usage-effort:empty { display: none; }
@@ -1478,6 +1480,7 @@ pre.raw-markdown {
 .backend-mark--claude { color: var(--claude); }
 .backend-mark--codex { color: var(--codex); }
 .backend-mark--pi { color: var(--pi); }
+.backend-mark--agy { color: var(--agy); }
 .archived-row .backend-mark { opacity: 0.5; }
 
 /* Secondary controls — ghost style (no border/fill) so they recede beside the
@@ -1924,6 +1927,7 @@ pre.raw-markdown {
 }
 .router-pickers[data-backend="codex"] .composer-picker { color: var(--codex); }
 .router-pickers[data-backend="pi"] .composer-picker { color: var(--pi); }
+.router-pickers[data-backend="agy"] .composer-picker { color: var(--agy); }
 /* The new-session label reads like the session view's usage button: backend
  * and model in the backend's color, the effort faint. */
 .composer-picker.config-label {
@@ -1933,6 +1937,7 @@ pre.raw-markdown {
 }
 .composer-config-wrap[data-backend="codex"] .config-label { color: var(--codex); }
 .composer-config-wrap[data-backend="pi"] .config-label { color: var(--pi); }
+.composer-config-wrap[data-backend="agy"] .config-label { color: var(--agy); }
 .picker-effort { color: var(--text-faint); }
 .composer-picker:hover { background: var(--bg-hover); }
 .composer-picker:focus { outline: none; }
@@ -2807,6 +2812,7 @@ pre.raw-markdown {
     --claude: #e0916f;
     --codex: #8e93e0;
     --pi: #fff;
+    --agy: #cf94f2;
 
     --inline-code-bg: rgba(117, 117, 117, 0.3);
     --code-block-bg: #0d0d0d;
