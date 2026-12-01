@@ -1799,3 +1799,10 @@ func TestMissingCLIMakesSessionsReadOnly(t *testing.T) {
 		t.Error("not Writable once installed")
 	}
 }
+
+func TestBackendsOrder(t *testing.T) {
+	r := &Router{backends: map[string]backend.Backend{"agy": {}, "zeta": {}, "pi": {}, "claude": {}, "alpha": {}, "codex": {}}}
+	if got := strings.Join(r.Backends(), ","); got != "claude,codex,pi,agy,alpha,zeta" {
+		t.Fatalf("Backends() = %s", got)
+	}
+}

@@ -206,14 +206,30 @@ type composerCacheKey struct {
 	cwd     string
 }
 
-// Backends returns the enabled backend names, sorted ("claude" before "codex").
-// The web layer uses it to show only available backends in the model picker.
+// builtinOrder is the order the built-in backends were added in; others
+// follow alphabetically.
+var builtinOrder = map[string]int{"claude": 1, "codex": 2, "pi": 3, "agy": 4}
+
+// Backends returns the enabled backend names: built-ins in the order they
+// were added, then the rest sorted. The web layer lists backends this way.
 func (r *Router) Backends() []string {
 	out := make([]string, 0, len(r.backends))
 	for b := range r.backends {
 		out = append(out, b)
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := builtinOrder[out[i]], builtinOrder[out[j]]
+		if ri == 0 {
+			ri = len(builtinOrder) + 1
+		}
+		if rj == 0 {
+			rj = len(builtinOrder) + 1
+		}
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i] < out[j]
+	})
 	return out
 }
 
