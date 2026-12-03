@@ -9,18 +9,22 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
           - goos: linux
             goarch: amd64
+            os: ubuntu-latest
           - goos: linux
             goarch: arm64
+            os: ubuntu-latest
           - goos: darwin
             goarch: amd64
+            os: macos-latest
           - goos: darwin
             goarch: arm64
+            os: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -35,6 +39,55 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           go build -trimpath -ldflags="-s -w -X main.Version=${VERSION} -X github.com/nexustar/usher.Version=${VERSION}" \
             -o usher-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/usher
+      # A stable Developer ID identity keeps macOS privacy (TCC) grants across
+      # upgrades; ad-hoc signatures change with every build. Skipped when the
+      # secrets are absent (forks).
+      - name: Sign and notarize
+        if: matrix.goos == 'darwin'
+        env:
+          BIN: usher-${{ matrix.goos }}-${{ matrix.goarch }}
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          if [ -z "$CERT_P12_BASE64" ]; then
+            echo "::warning::MACOS_CERT_P12_BASE64 not set; $BIN stays ad-hoc signed"
+            exit 0
+          fi
+          set -euo pipefail
+          KC="$RUNNER_TEMP/sign.keychain-db"
+          KC_PASS="$(uuidgen)"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          # Intermediate CA, so codesign can build the chain even if the p12 lacks it.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC"
+
+          codesign --force --options runtime --timestamp \
+            --identifier io.github.nexustar.usher \
+            --keychain "$KC" --sign "Developer ID Application" "$BIN"
+          codesign --verify --strict --verbose=2 "$BIN"
+
+          printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          ditto -c -k "$BIN" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --output-format json | tee "$RUNNER_TEMP/notary.json"
+          STATUS="$(jq -r .status "$RUNNER_TEMP/notary.json")"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(jq -r .id "$RUNNER_TEMP/notary.json")"
+            xcrun notarytool log "$ID" \
+              --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+            echo "::error::notarization $STATUS"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: usher-${{ matrix.goos }}-${{ matrix.goarch }}
