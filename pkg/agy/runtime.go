@@ -51,7 +51,9 @@ type Runtime struct {
 	extraArgs    func(string) []string
 	autoPause    time.Duration
 	tier         string
-	usage        backend.UsageCache
+	// usherTools is usher's own MCP server, registered on every open.
+	usherTools []any
+	usage      backend.UsageCache
 	// switches wait for the session's next send.
 	switches map[string]runtimeSwitch
 	stop     chan struct{}
@@ -241,10 +243,29 @@ func (r *Runtime) spawn(ctx context.Context, cwd string, extra []string) (*worke
 	return w, nil
 }
 
+// SetUsherTools registers usher's MCP server (show_image) with every session
+// opened from now on: exe is the usher binary, hookSock marks the session as
+// usher-managed. ACP servers add to the user's own agy MCP servers, which
+// stay reachable through agy's call_mcp_tool.
+func (r *Runtime) SetUsherTools(exe, hookSock string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.usherTools = []any{map[string]any{
+		"name": "usher", "command": exe, "args": []string{"mcp-stdio"},
+		"env": []map[string]string{{"name": "USHER_HOOK_SOCK", "value": hookSock}},
+	}}
+}
+
+func (r *Runtime) mcpServers() []any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]any{}, r.usherTools...)
+}
+
 // open binds a fresh worker to conversation id, or to a new one when id is
 // empty, and returns the id.
 func (r *Runtime) open(ctx context.Context, w *worker, id, systemPrompt string) (string, error) {
-	params := acp.NewSessionParams{SessionID: id, Cwd: w.cwd, MCPServers: []any{}}
+	params := acp.NewSessionParams{SessionID: id, Cwd: w.cwd, MCPServers: r.mcpServers()}
 	if systemPrompt != "" {
 		params.Meta = map[string]any{"antigravity": map[string]any{"systemPrompt": map[string]any{"append": systemPrompt}}}
 	}

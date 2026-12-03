@@ -358,6 +358,13 @@ func assemble(ctx context.Context, o Options) (*Server, error) {
 		agyModels := agy.Models{Path: filepath.Join(o.DataDir, "agy-models.json")}
 		agyRuntime := agy.NewRuntime(o.AgyCmd, dir, o.MaxLiveSessions, agyModels, agyIndex, h, logger)
 		agyRuntime.SetAutoPause(o.AutoPause)
+		if !o.DisableUsherTools {
+			if exe, err := os.Executable(); err != nil {
+				logger.Warn("agy: cannot resolve usher executable; show_image disabled", "err", err)
+			} else if exe, err = filepath.Abs(exe); err == nil {
+				agyRuntime.SetUsherTools(exe, hookSock)
+			}
+		}
 		updateSpecs = append(updateSpecs, agentupdate.Agy(o.AgyCmd))
 		add("agy", backend.Backend{
 			CLI: o.AgyCmd, Runtime: agyRuntime, Transcript: agy.Transcript{}, Source: agy.NewSource(dir, agyIndex),

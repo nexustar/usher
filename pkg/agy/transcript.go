@@ -161,12 +161,20 @@ func toolOutput(content string) string {
 	return strings.Join(lines[i:], "\n")
 }
 
+// showImageTool is usher's show_image as agy names an MCP tool:
+// mcp_<server>_<tool>.
+const showImageTool = "mcp_usher_show_image"
+
 // toolPart renders a call the way a transcript card shows it. Shared with
 // permission previews so both read alike.
 func toolPart(name string, args json.RawMessage) core.TurnPart {
 	var v map[string]any
 	_ = json.Unmarshal(args, &v)
 	str := func(key string) string { s, _ := v[key].(string); return s }
+	if name == showImageTool {
+		// Clients show the image at the target; its output carries the size.
+		return core.TurnPart{Type: "tool", ToolName: "show_image", ToolTarget: str("file_path")}
+	}
 	if name == "run_command" {
 		command := str("CommandLine")
 		return core.NewToolPart(name, core.ToolTitle(str("toolSummary"), command), command, "")

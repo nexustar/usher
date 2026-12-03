@@ -222,3 +222,15 @@ func TestAgentMessagesRender(t *testing.T) {
 		t.Fatalf("notice = %+v", done)
 	}
 }
+
+func TestShowImage(t *testing.T) {
+	a := NewAssembler()
+	a.FeedLineParts([]byte(lineUser))
+	call := `{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-02T08:06:49Z","model":"m-high","tool_calls":[{"name":"mcp_usher_show_image","args":{"file_path":"/tmp/shot.png","toolSummary":"Show"}}]}`
+	out := `{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-02T08:06:51Z","content":"Created At: x\nCompleted At: y\n{\"h\":10,\"message\":\"Showing shot.png to the user.\",\"w\":20}"}`
+	a.FeedLineParts([]byte(call))
+	_, parts := a.FeedLineParts([]byte(out))
+	if len(parts) != 1 || parts[0].ToolName != "show_image" || parts[0].ToolTarget != "/tmp/shot.png" || !strings.HasPrefix(parts[0].Content, `{"h":10`) {
+		t.Fatalf("parts = %+v", parts)
+	}
+}
