@@ -27,6 +27,7 @@ const (
 	KindChoice     = "choice"     // pick an option, answered by Response.Answers
 	KindText       = "text"       // free text, answered by Response.Answers
 	KindPlan       = "plan"       // approve a plan, answered by Response.Behavior
+	KindLink       = "link"       // open a URL out of band, answered by Response.Behavior
 )
 
 // Pending describes an interaction waiting for a user decision.

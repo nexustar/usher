@@ -543,12 +543,15 @@ func (c *Client) handleServerRequest(m rpcMessage) {
 	}
 }
 
-// mcpElicitation handles confirmation forms; forms requiring input are declined.
+// mcpElicitation handles confirmation forms and URL requests; forms requiring
+// input are declined.
 func (c *Client) mcpElicitation(m rpcMessage) {
 	var p struct {
 		ThreadID        string `json:"threadId"`
 		ServerName      string `json:"serverName"`
 		Mode            string `json:"mode"`
+		Message         string `json:"message"`
+		URL             string `json:"url"`
 		RequestedSchema struct {
 			Required []string `json:"required"`
 		} `json:"requestedSchema"`
@@ -563,24 +566,22 @@ func (c *Client) mcpElicitation(m rpcMessage) {
 	cwd := c.threads[p.ThreadID]
 	c.mu.Unlock()
 
-	action := "decline"
-	var content any
-	confirmation := (p.Mode == "form" || p.Mode == "openai/form") && len(p.RequestedSchema.Required) == 0
-	if confirmation && h != nil {
-		tool := "MCP"
-		if p.ServerName != "" {
-			tool += ": " + p.ServerName
+	action, content := "decline", any(nil)
+	if h != nil {
+		mode := p.Mode
+		if mode == "openai/form" || mode == "openaiForm" {
+			mode = "form"
 		}
-		r, err := h.Submit(context.Background(), interaction.Request{
+		action, content = h.Elicit(context.Background(), interaction.Elicitation{
 			SessionID: p.ThreadID,
-			ToolName:  tool,
-			ToolInput: json.RawMessage(m.Params),
 			Cwd:       cwd,
+			Server:    p.ServerName,
+			Mode:      mode,
+			Message:   p.Message,
+			URL:       p.URL,
+			Required:  len(p.RequestedSchema.Required),
+			Raw:       json.RawMessage(m.Params),
 		})
-		if err == nil && r.Behavior == "allow" {
-			action = "accept"
-			content = map[string]any{}
-		}
 	}
 	c.replyResult(m.ID, map[string]any{"action": action, "content": content})
 }

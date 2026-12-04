@@ -134,8 +134,38 @@ function renderPlan(p, position, total) {
     </div>`;
 }
 
+// linkURL is the page a link interaction asks the user to visit; only
+// http(s) is ever opened.
+function linkURL(p) {
+  try {
+    const u = new URL((p.tool_input && p.tool_input.url) || '');
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+  } catch { return ''; }
+}
+
+// renderLink asks the user to finish something on a page (an MCP server's
+// URL request); opening it is the consent.
+function renderLink(p, position, total) {
+  const url = linkURL(p);
+  return `
+    <div class="interaction" data-id="${esc(p.id)}">
+      <div class="meta">
+        <strong>${esc(p.tool_name || p.kind)}</strong>
+        ${sourceHTML(p)}
+        ${total > 1 ? `<span class="muted">${position} of ${total}</span>` : ''}
+      </div>
+      ${p.reason ? `<div class="interaction-reason">${esc(p.reason)}</div>` : ''}
+      <pre class="tool-input">${esc(url || (p.tool_input && p.tool_input.url) || '')}</pre>
+      <div class="actions">
+        ${url ? `<button class="allow primary" data-open="${esc(url)}">open</button>` : ''}
+        <button class="deny primary">decline</button>
+      </div>
+    </div>`;
+}
+
 function renderPermission(p, position, total) {
   if (p.kind === 'plan') return renderPlan(p, position, total);
+  if (p.kind === 'link') return renderLink(p, position, total);
   const always = p.allow_always
     ? '<button class="allow secondary" data-scope="always">allow always</button>'
     : '';
@@ -288,6 +318,7 @@ function wirePermission(node) {
   const id = node.dataset.id;
   node.querySelectorAll('button.allow,button.deny').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (btn.dataset.open) window.open(btn.dataset.open, '_blank', 'noopener');
       const behavior = btn.classList.contains('allow') ? 'allow' : 'deny';
       btn.closest('.actions').querySelectorAll('button').forEach(b => { b.disabled = true; });
       respond(id, behavior, btn.dataset.scope || 'once', btn.dataset.reason);

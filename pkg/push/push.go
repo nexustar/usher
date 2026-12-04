@@ -247,10 +247,15 @@ func (m *Manager) notifyPermission(p interaction.Pending) {
 	if p.ToolName != "" {
 		body = "Wants to use " + p.ToolName
 	}
+	// A link is answered by opening it, so it gets no inline Allow/Deny.
+	kind := "permission"
+	if p.Kind == interaction.KindLink {
+		kind = "attention"
+	}
 	// Distinct per-interaction tag so concurrent prompts don't overwrite each
 	// other; high urgency + the client's sticky/actionable treatment.
 	m.fanout(notification{
-		Kind:          "permission",
+		Kind:          kind,
 		Title:         m.sessionLabel(p.SessionID),
 		Body:          body,
 		InteractionID: p.ID,

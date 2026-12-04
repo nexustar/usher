@@ -348,6 +348,74 @@ func TestCanUseToolControlRequest(t *testing.T) {
 	}
 }
 
+// readControlResponse returns the next control_response's inner response.
+func readControlResponse(t *testing.T, r *os.File, requestID string) map[string]any {
+	t.Helper()
+	line := make(chan []byte, 1)
+	go func() {
+		b, _ := bufio.NewReader(r).ReadBytes('\n')
+		line <- b
+	}()
+	select {
+	case b := <-line:
+		var got struct {
+			Response struct {
+				Subtype   string         `json:"subtype"`
+				RequestID string         `json:"request_id"`
+				Response  map[string]any `json:"response"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal(b, &got); err != nil || got.Response.Subtype != "success" || got.Response.RequestID != requestID {
+			t.Fatalf("control response = %s", b)
+		}
+		return got.Response.Response
+	case <-time.After(time.Second):
+		t.Fatal("control response timeout")
+	}
+	return nil
+}
+
+// Claude hands MCP elicitations to the host; a URL request waits for the user
+// even under full approval.
+func TestElicitationControlRequest(t *testing.T) {
+	h := interaction.New()
+	h.SetApproval("sid", core.ApprovalFull)
+	m := New("", "", "", nil, 2, h, nil)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	p := &process{id: "sid", cwd: "/work", in: w}
+
+	m.handleControlRequest(p, []byte(`{"type":"control_request","request_id":"e-1","request":{
+		"subtype":"elicitation","mcp_server_name":"billing","message":"Enter a code",
+		"requested_schema":{"type":"object","required":["code"],"properties":{"code":{"type":"string"}}}}}`))
+	if got := readControlResponse(t, r, "e-1"); got["action"] != "decline" {
+		t.Fatalf("form with input = %#v", got)
+	}
+
+	m.handleControlRequest(p, []byte(`{"type":"control_request","request_id":"e-2","request":{
+		"subtype":"elicitation","mcp_server_name":"billing","message":"Finish checkout",
+		"mode":"url","url":"https://example.com/pay","elicitation_id":"x"}}`))
+	deadline := time.Now().Add(time.Second)
+	for len(h.List()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	pending := h.List()
+	if len(pending) != 1 || pending[0].Kind != interaction.KindLink || pending[0].ToolName != "MCP: billing" ||
+		!strings.Contains(string(pending[0].ToolInput), `"url":"https://example.com/pay"`) {
+		t.Fatalf("pending = %+v", pending)
+	}
+	if err := h.Respond(pending[0].ID, interaction.Response{Behavior: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readControlResponse(t, r, "e-2"); got["action"] != "accept" || got["content"] != nil {
+		t.Fatalf("url = %#v", got)
+	}
+}
+
 // The classifier's escalation carries its reason in color and may forbid a
 // standing rule.
 func TestCanUseToolCarriesPreviewAndReason(t *testing.T) {

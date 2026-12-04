@@ -304,6 +304,62 @@ func TestMcpConfirmationElicitationUsesPermissionDecision(t *testing.T) {
 	}
 }
 
+func TestMcpOpenAIFormConfirmation(t *testing.T) {
+	interactions := interaction.New()
+	interactions.SetApproval("thread-1", core.ApprovalFull)
+	out := new(testWriteCloser)
+	c := New("unused", interactions, nil, nil, nil, nil, nil)
+	c.in = out
+	c.mcpElicitation(rpcMessage{
+		ID:     json.RawMessage(`12`),
+		Method: "mcpServer/elicitation/request",
+		Params: json.RawMessage(`{"threadId":"thread-1","serverName":"other","mode":"openaiForm","message":"Allow?","requestedSchema":{"type":"object","properties":{}}}`),
+	})
+	if !strings.Contains(out.String(), `"action":"accept"`) {
+		t.Fatalf("response = %s", out.String())
+	}
+}
+
+// Full approval must not accept a URL the user never saw: it waits for an
+// explicit answer.
+func TestMcpURLElicitationWaitsForUser(t *testing.T) {
+	interactions := interaction.New()
+	interactions.SetApproval("thread-1", core.ApprovalFull)
+	out := new(testWriteCloser)
+	c := New("unused", interactions, nil, nil, nil, nil, nil)
+	c.in = out
+	done := make(chan struct{})
+	go func() {
+		c.mcpElicitation(rpcMessage{
+			ID:     json.RawMessage(`13`),
+			Method: "mcpServer/elicitation/request",
+			Params: json.RawMessage(`{"threadId":"thread-1","serverName":"pay","mode":"url","message":"Finish checkout","url":"https://example.com/pay","elicitationId":"e1"}`),
+		})
+		close(done)
+	}()
+	var p interaction.Pending
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		if list := interactions.List(); len(list) == 1 {
+			p = list[0]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no pending interaction")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if p.Kind != interaction.KindLink || p.Reason != "Finish checkout" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if err := interactions.Respond(p.ID, interaction.Response{Behavior: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if !strings.Contains(out.String(), `"action":"accept"`) {
+		t.Fatalf("response = %s", out.String())
+	}
+}
+
 func TestMcpInputFormIsNotAcceptedWithoutAnswers(t *testing.T) {
 	interactions := interaction.New()
 	interactions.SetApproval("thread-1", core.ApprovalFull)

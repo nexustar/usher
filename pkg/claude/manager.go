@@ -1179,34 +1179,24 @@ func (m *Manager) handleControlRequest(p *process, raw []byte) {
 			SuppressAlwaysAllow   bool              `json:"suppress_always_allow_rule"`
 		} `json:"request"`
 	}
-	if json.Unmarshal(raw, &msg) != nil || msg.RequestID == "" || msg.Request.Subtype != "can_use_tool" {
+	if json.Unmarshal(raw, &msg) != nil || msg.RequestID == "" {
+		return
+	}
+	switch msg.Request.Subtype {
+	case "can_use_tool":
+	case "elicitation":
+		m.handleElicitation(p, msg.RequestID, raw)
+		return
+	default:
 		return
 	}
 	if m.interactions == nil {
 		m.writeControlError(p, msg.RequestID, "permission handler unavailable")
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	p.mu.Lock()
-	if p.controls == nil {
-		p.controls = map[string]context.CancelFunc{}
-	}
-	p.controls[msg.RequestID] = cancel
-	p.mu.Unlock()
+	ctx, done := trackControl(p, msg.RequestID)
 	go func() {
-		defer func() {
-			cancel()
-			p.mu.Lock()
-			delete(p.controls, msg.RequestID)
-			p.mu.Unlock()
-		}()
-		go func() {
-			select {
-			case <-p.done:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
+		defer done()
 		req := interaction.Request{
 			SessionID:   p.id,
 			ToolUseID:   msg.Request.ToolUseID,
@@ -1242,6 +1232,89 @@ func (m *Manager) handleControlRequest(p *process, raw []byte) {
 			"type": "control_response",
 			"response": map[string]any{
 				"subtype": "success", "request_id": msg.RequestID, "response": decision,
+			},
+		})
+	}()
+}
+
+// trackControl registers a control request so a control_cancel_request or
+// the process exiting cancels its context; done unregisters it.
+func trackControl(p *process, requestID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	p.mu.Lock()
+	if p.controls == nil {
+		p.controls = map[string]context.CancelFunc{}
+	}
+	p.controls[requestID] = cancel
+	p.mu.Unlock()
+	go func() {
+		select {
+		case <-p.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		cancel()
+		p.mu.Lock()
+		delete(p.controls, requestID)
+		p.mu.Unlock()
+	}
+}
+
+// handleElicitation answers an MCP server's request for user input, which
+// Claude hands to the stream-json host by default.
+func (m *Manager) handleElicitation(p *process, requestID string, raw []byte) {
+	var msg struct {
+		Request struct {
+			Server          string          `json:"mcp_server_name"`
+			Mode            string          `json:"mode"`
+			Message         string          `json:"message"`
+			URL             string          `json:"url"`
+			RequestedSchema json.RawMessage `json:"requested_schema"`
+		} `json:"request"`
+	}
+	_ = json.Unmarshal(raw, &msg)
+	if m.interactions == nil {
+		m.writeControlError(p, requestID, "elicitation handler unavailable")
+		return
+	}
+	var schema struct {
+		Required []string `json:"required"`
+	}
+	_ = json.Unmarshal(msg.Request.RequestedSchema, &schema)
+	mode := msg.Request.Mode
+	if mode == "" {
+		mode = "form"
+	}
+	input, _ := json.Marshal(map[string]any{
+		"mode": mode, "message": msg.Request.Message, "url": msg.Request.URL,
+		"requested_schema": msg.Request.RequestedSchema,
+	})
+	ctx, done := trackControl(p, requestID)
+	go func() {
+		defer done()
+		action, content := m.interactions.Elicit(ctx, interaction.Elicitation{
+			SessionID: p.id,
+			Cwd:       p.cwd,
+			Server:    msg.Request.Server,
+			Mode:      mode,
+			Message:   msg.Request.Message,
+			URL:       msg.Request.URL,
+			Required:  len(schema.Required),
+			Raw:       input,
+		})
+		if ctx.Err() != nil {
+			return // cancelled by Claude or the process is gone
+		}
+		resp := map[string]any{"action": action}
+		if content != nil {
+			resp["content"] = content
+		}
+		_ = write(p, map[string]any{
+			"type": "control_response",
+			"response": map[string]any{
+				"subtype": "success", "request_id": requestID, "response": resp,
 			},
 		})
 	}()
