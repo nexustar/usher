@@ -114,6 +114,14 @@ func TestMCPToolsListDefaultsToImageOnly(t *testing.T) {
 	if len(resp.Result.Tools) != 1 || resp.Result.Tools[0]["name"] != "show_image" {
 		t.Fatalf("tools = %#v", resp.Result.Tools)
 	}
+	// Claude's Tool Search and agy's on-demand MCP loading both defer tools
+	// unless marked: show_image must always be in view.
+	meta, _ := resp.Result.Tools[0]["_meta"].(map[string]any)
+	for _, key := range []string{"anthropic/alwaysLoad", "antigravity/alwaysLoad"} {
+		if meta[key] != true {
+			t.Errorf("_meta[%q] = %v", key, meta[key])
+		}
+	}
 }
 
 // The pi router's allowlist names the routing tools one by one; a tool added

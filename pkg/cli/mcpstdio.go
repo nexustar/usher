@@ -140,8 +140,9 @@ func mcpTools(router *mcptools.Router) []map[string]any {
 	}
 	tools := []map[string]any{{
 		// Exempt from Tool Search deferral so the model always sees it (paired
-		// with the server-level alwaysLoad in the spawned config).
-		"_meta": map[string]any{"anthropic/alwaysLoad": true},
+		// with the server-level alwaysLoad in the spawned config); agy's
+		// on-demand MCP loading honors its own key.
+		"_meta": map[string]any{"anthropic/alwaysLoad": true, "antigravity/alwaysLoad": true},
 		"name":  "show_image",
 		"description": "Show an image to the user. Call it whenever you have produced or found an image " +
 			"the user should see (a chart, screenshot, render): saving a file or printing its path does not display it. " +
