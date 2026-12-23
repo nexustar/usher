@@ -31,6 +31,8 @@ var sessionEvents = map[string]bool{
 	backend.EventRuntime:     true,
 	core.EventRelayLanded:    true,
 	core.EventQueueChanged:   true,
+	core.EventTurnActive:     true,
+	core.EventTurnIdle:       true,
 }
 
 // SSEStart asserts streaming support and writes the SSE preamble (headers +
@@ -129,9 +131,9 @@ func (s *Server) handleSessionEvents(w http.ResponseWriter, r *http.Request) {
 	// either way: turn.active stands the bubble back up; turn.idle lets a client
 	// that still thinks it's mid-turn (its turn.ended was dropped on a
 	// dropped connection) finalize. The client handles both idempotently.
-	state := "turn.idle"
+	state := core.EventTurnIdle
 	if sess, ok := s.Router.GetSession(id); ok && running(sess) {
-		state = "turn.active"
+		state = core.EventTurnActive
 	}
 	if !writeEvent(w, flusher, broker.Event{SessionID: id, Type: state}) {
 		return
@@ -156,7 +158,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keep := func(t string) bool {
-		return sessionEvents[t] || t == EventInteractionPending || t == "turn.active"
+		return sessionEvents[t] || t == EventInteractionPending
 	}
 	if q := r.URL.Query().Get("types"); q != "" {
 		types := map[string]bool{}
@@ -166,9 +168,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		public := keep
 		keep = func(t string) bool { return types[t] && public(t) }
 	}
-	if keep("turn.active") {
+	if keep(core.EventTurnActive) {
 		for _, sess := range s.Router.ListSessions() {
-			if running(sess) && !writeEvent(w, flusher, broker.Event{SessionID: sess.ID, Type: "turn.active"}) {
+			if running(sess) && !writeEvent(w, flusher, broker.Event{SessionID: sess.ID, Type: core.EventTurnActive}) {
 				return
 			}
 		}

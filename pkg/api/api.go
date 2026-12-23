@@ -39,6 +39,7 @@ type Router interface {
 	CancelSend(id string) ([]string, error)
 	QueuedSends(id string) []core.QueuedSend
 	RetractSend(id, qid string) (string, error)
+	SendQueuedNow(id, qid string) error
 	PauseSession(id string) error
 	ResumeSession(ctx context.Context, id string) error
 	ReadTurns(id, before string, limit int) ([]core.Turn, bool, error)
@@ -122,6 +123,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	handle("POST /sessions/{id}/interrupt", s.handleInterrupt)
 	handle("GET /sessions/{id}/queue", s.handleQueue)
 	handle("DELETE /sessions/{id}/queue/{qid}", s.handleRetract)
+	handle("POST /sessions/{id}/queue/{qid}/send", s.handleSendNow)
 	handle("POST /sessions/{id}/pause", s.handlePause)
 	handle("POST /sessions/{id}/resume", s.handleResume)
 	handle("GET /sessions/{id}/transcript", s.handleTranscript)

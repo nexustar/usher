@@ -1161,3 +1161,108 @@ func TestRefusalFallbackReplacesSwitchedModel(t *testing.T) {
 		t.Fatalf("runtime = %+v", got)
 	}
 }
+
+// A command Claude folds into its own turn is tracked through its lifecycle
+// frames, and the idle callback fires once, when the hosting turn ends.
+func TestFoldedCommandInSelfStartedTurnThenIdle(t *testing.T) {
+	m := New("", "", "", nil, 2, nil, nil)
+	idle := make(chan string, 2)
+	m.SetTurnHook(func(id string, running bool) {
+		if !running {
+			idle <- id
+		}
+	})
+	p := &process{id: "s", lastUsed: time.Now()}
+	m.processes["s"] = p
+	r, w := io.Pipe()
+	go m.readLoop(p, r)
+
+	_, _ = io.WriteString(w, `{"type":"command_lifecycle","command_uuid":"notif","state":"started"}`+"\n")
+	waitTurns(t, p, 1)
+	if !m.Busy("s") {
+		t.Fatal("not busy during Claude's own turn")
+	}
+	_, _ = io.WriteString(w, `{"type":"command_lifecycle","command_uuid":"folded","state":"queued"}`+"\n"+
+		`{"type":"command_lifecycle","command_uuid":"folded","state":"started"}`+"\n"+
+		`{"type":"command_lifecycle","command_uuid":"folded","state":"completed"}`+"\n")
+	waitTurns(t, p, 1)
+	select {
+	case <-idle:
+		t.Fatal("idle while the hosting turn still runs")
+	case <-time.After(20 * time.Millisecond):
+	}
+	_, _ = io.WriteString(w, `{"type":"command_lifecycle","command_uuid":"notif","state":"completed"}`+"\n")
+	select {
+	case id := <-idle:
+		if id != "s" || m.Busy("s") {
+			t.Fatalf("idle %q busy=%v", id, m.Busy("s"))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no idle callback")
+	}
+	_ = w.Close()
+}
+
+// A task-notification turn sends no lifecycle frames: system/init opens it and
+// its result closes it.
+func TestUnframedTurnTrackedFromInitToResult(t *testing.T) {
+	m := New("", "", "", nil, 2, nil, nil)
+	idle := make(chan string, 1)
+	started := make(chan string, 1)
+	m.SetTurnHook(func(id string, running bool) {
+		if running {
+			started <- id
+		} else {
+			idle <- id
+		}
+	})
+	p := &process{id: "s", lastUsed: time.Now(), initDone: make(chan struct{})}
+	m.processes["s"] = p
+	r, w := io.Pipe()
+	go m.readLoop(p, r)
+	_, _ = io.WriteString(w, `{"type":"system","subtype":"init"}`+"\n")
+	waitTurns(t, p, 1)
+	if !m.Busy("s") {
+		t.Fatal("not busy on a task-notification turn")
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("no start reported for the task-notification turn")
+	}
+	_, _ = io.WriteString(w, `{"type":"result","subtype":"success"}`+"\n")
+	select {
+	case <-idle:
+	case <-time.After(time.Second):
+		t.Fatal("no idle callback")
+	}
+	if m.Busy("s") {
+		t.Fatal("still busy after the result")
+	}
+	_ = w.Close()
+}
+
+// An usher turn ending after its send was already released (a cancel) still
+// reports the worker idle, so a queue behind it wakes.
+func TestCancelledUsherTurnReportsIdle(t *testing.T) {
+	m := New("", "", "", nil, 2, nil, nil)
+	idle := make(chan string, 1)
+	m.SetTurnHook(func(id string, running bool) {
+		if !running {
+			idle <- id
+		}
+	})
+	user := &turnRequest{done: make(chan Result, 1), deltas: make(chan Delta, 1), uuid: "u1", started: true}
+	p := &process{id: "s", lastUsed: time.Now(), turns: []*turnRequest{user}}
+	m.processes["s"] = p
+	r, w := io.Pipe()
+	go m.readLoop(p, r)
+	_, _ = io.WriteString(w, `{"type":"result","subtype":"error_during_execution"}`+"\n"+
+		`{"type":"command_lifecycle","command_uuid":"u1","state":"cancelled"}`+"\n")
+	select {
+	case <-idle:
+	case <-time.After(time.Second):
+		t.Fatal("no idle after the cancelled usher turn")
+	}
+	_ = w.Close()
+}

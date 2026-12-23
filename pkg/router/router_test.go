@@ -1806,3 +1806,143 @@ func TestBackendsOrder(t *testing.T) {
 		t.Fatalf("Backends() = %s", got)
 	}
 }
+
+// selfTurnRuntime is a backend on a turn of its own (a task notification).
+type selfTurnRuntime struct {
+	backend.Runtime
+	mu          sync.Mutex
+	busy        bool
+	interrupted int
+	hook        func(string, bool)
+}
+
+func (s *selfTurnRuntime) Busy(string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy
+}
+func (s *selfTurnRuntime) SetTurnHook(f func(string, bool)) { s.hook = f }
+func (s *selfTurnRuntime) Interrupt(string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.interrupted++
+	return nil
+}
+func (s *selfTurnRuntime) finish(id string) {
+	s.mu.Lock()
+	s.busy = false
+	s.mu.Unlock()
+	s.hook(id, false)
+}
+
+func newSelfTurnRouter(t *testing.T) (*Router, *selfTurnRuntime, chan string) {
+	t.Helper()
+	r := newQueueTestRouter(t)
+	rt := &selfTurnRuntime{busy: true}
+	r.backends["claude"] = backend.Backend{Transcript: transcript.Claude{}, Runtime: rt}
+	rt.SetTurnHook(r.backendTurn)
+	ran := make(chan string, 4)
+	r.runTurn = func(_ context.Context, sessionID, prompt, _ string, tok *sendToken) {
+		ran <- prompt
+		r.releaseSend(sessionID, tok)
+	}
+	return r, rt, ran
+}
+
+// TestSendWaitsForSelfStartedTurn: a prompt sent while the backend runs a turn
+// of its own waits in the queue and starts when that turn ends.
+func TestSendWaitsForSelfStartedTurn(t *testing.T) {
+	r, rt, ran := newSelfTurnRouter(t)
+	if err := r.enqueueSend("abc12345", pendingSend{text: "later", typed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.QueuedSends("abc12345"); len(q) != 1 || !q[0].SendNow {
+		t.Fatalf("queued = %+v, want one send-now-able message", q)
+	}
+	select {
+	case p := <-ran:
+		t.Fatalf("%q ran during the backend's own turn", p)
+	default:
+	}
+	rt.finish("abc12345")
+	select {
+	case p := <-ran:
+		if p != "later" {
+			t.Fatalf("ran %q", p)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued send never started")
+	}
+}
+
+// TestSendQueuedNow: send now interrupts the running turn and the head goes
+// next once it ends; the rest of the queue keeps waiting.
+func TestSendQueuedNow(t *testing.T) {
+	r, rt, ran := newSelfTurnRouter(t)
+	for _, text := range []string{"one", "two"} {
+		if err := r.enqueueSend("abc12345", pendingSend{text: text, typed: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := r.QueuedSends("abc12345")
+	if !q[0].SendNow || q[1].SendNow {
+		t.Fatalf("send now offered on %+v, want the head only", q)
+	}
+	if err := r.SendQueuedNow("abc12345", q[1].ID); !errors.Is(err, ErrQueuedSendNotFound) {
+		t.Fatalf("send now past the head: err = %v", err)
+	}
+	if err := r.SendQueuedNow("abc12345", q[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	interrupted := rt.interrupted
+	rt.mu.Unlock()
+	if interrupted != 1 {
+		t.Fatalf("interrupts = %d, want 1", interrupted)
+	}
+	select {
+	case p := <-ran:
+		t.Fatalf("%q ran before the interrupted turn ended", p)
+	default:
+	}
+	rt.finish("abc12345")
+	select {
+	case p := <-ran:
+		if p != "one" {
+			t.Fatalf("ran %q, want the head", p)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("head never started")
+	}
+	// The rest waited behind the head (fake turns end at once).
+	select {
+	case p := <-ran:
+		if p != "two" {
+			t.Fatalf("ran %q, want the rest after the head", p)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("rest of the queue never ran")
+	}
+}
+
+// TestBackendTurnTellsViewers: a turn the backend starts itself reaches the
+// session's viewers as turn.active, its end as turn.idle; usher's own turns
+// keep their own events.
+func TestBackendTurnTellsViewers(t *testing.T) {
+	r, rt, _ := newSelfTurnRouter(t)
+	events, cancel := r.broker.Subscribe("abc12345")
+	defer cancel()
+	r.backendTurn("abc12345", true)
+	rt.finish("abc12345")
+	r.sendMu.Lock()
+	r.activeSend["abc12345"] = &sendToken{cancel: func() {}}
+	r.sendMu.Unlock()
+	r.backendTurn("abc12345", true)
+	var got []string
+	for len(events) > 0 {
+		got = append(got, (<-events).Type)
+	}
+	if strings.Join(got, ",") != core.EventTurnActive+","+core.EventTurnIdle {
+		t.Fatalf("events = %v", got)
+	}
+}

@@ -198,10 +198,20 @@ var (
 // raw is {"queued": []QueuedSend}.
 const EventQueueChanged = "queue.changed"
 
+// EventTurnActive and EventTurnIdle report a session running or done with a
+// turn usher did not start (Claude answering a task notification). A viewer
+// also gets one on connect.
+const (
+	EventTurnActive = "turn.active"
+	EventTurnIdle   = "turn.idle"
+)
+
 // QueuedSend is a message waiting for the session's running turn to end.
 type QueuedSend struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+	// SendNow: the message can interrupt the running turn and go next.
+	SendNow bool `json:"send_now,omitempty"`
 }
 
 // EventRelayLanded is published on the router session when a session it routed

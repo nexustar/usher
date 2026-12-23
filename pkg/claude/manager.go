@@ -196,6 +196,57 @@ type Manager struct {
 	runtimes map[string]Runtime
 	usage    backend.UsageCache
 	login    backend.LoginRunner
+	// onTurn hears a turn Claude started on its own (running) and a worker
+	// left with no turn (idle). Set once before any process starts.
+	onTurn func(id string, running bool)
+}
+
+// SetTurnHook registers the backend.TurnWatcher callback.
+func (m *Manager) SetTurnHook(f func(id string, running bool)) { m.onTurn = f }
+
+// turnHook calls onTurn. Called from the goroutine that saw the change, with
+// no lock held, so a start and the idle after it arrive in order.
+func (m *Manager) turnHook(p *process, running bool) {
+	if m.onTurn != nil {
+		m.onTurn(p.id, running)
+	}
+}
+
+// Busy reports whether id's worker is mid-turn, usher's or its own.
+func (m *Manager) Busy(id string) bool {
+	m.mu.Lock()
+	p := m.processes[id]
+	m.mu.Unlock()
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.running()
+}
+
+// noteUnframedTurn tracks a turn that started with no lifecycle frame: Claude
+// answering a task notification. Every turn opens with system/init, and a
+// framed one has already reported started by then.
+func (m *Manager) noteUnframedTurn(p *process) {
+	p.mu.Lock()
+	if slices.ContainsFunc(p.turns, func(r *turnRequest) bool { return r.started }) {
+		p.mu.Unlock()
+		return
+	}
+	p.turns = slices.Insert(p.turns, 0, &turnRequest{started: true, foreign: true})
+	p.lastUsed = time.Now()
+	p.mu.Unlock()
+	m.turnHook(p, true)
+}
+
+// idled reports a removed turn that left p with none, whoever started it: an
+// usher turn cancelled from the router has nothing else left to wake its
+// queue. Called without p.mu.
+func (m *Manager) idled(p *process, left int) {
+	if left == 0 {
+		m.turnHook(p, false)
+	}
 }
 
 // Runtime is a model and effort switched to after a session started.
@@ -672,17 +723,20 @@ func (m *Manager) Send(ctx context.Context, id, prompt, cwd, model, appendSystem
 	p.turns = append(p.turns, req)
 	p.lastUsed = time.Now()
 	p.mu.Unlock()
-	msg := map[string]any{
-		"type": "user", "uuid": req.uuid,
-		"message": map[string]any{"role": "user", "content": []map[string]string{{"type": "text", "text": prompt}}},
-	}
-	if err := write(p, msg); err != nil {
+	if err := write(p, userMessage(req.uuid, prompt)); err != nil {
 		p.mu.Lock()
 		p.turns = p.turns[:len(p.turns)-1]
 		p.mu.Unlock()
 		return nil, nil, fresh, 0, err
 	}
 	return req.done, req.deltas, fresh, queuedAhead, nil
+}
+
+func userMessage(uuid, text string) map[string]any {
+	return map[string]any{
+		"type": "user", "uuid": uuid,
+		"message": map[string]any{"role": "user", "content": []map[string]string{{"type": "text", "text": text}}},
+	}
 }
 
 func messageUUID() string {
@@ -907,6 +961,7 @@ func (m *Manager) readLoop(p *process, r io.Reader) {
 			m.observeFallback(p, e.OriginalModel, e.FallbackModel, e.RefusalKind)
 		}
 		if e.Type == "system" && e.Subtype == "init" {
+			m.noteUnframedTurn(p)
 			skills := make(map[string]struct{}, len(e.Skills))
 			for _, name := range e.Skills {
 				skills[name] = struct{}{}
@@ -988,7 +1043,18 @@ func (m *Manager) readLoop(p *process, r io.Reader) {
 					Model: model, ContextWindow: usage.ContextWindow,
 				}
 			}
+			// An unframed turn has no lifecycle to end it; its result does.
+			var ended *turnRequest
+			if len(p.turns) > 0 && p.turns[0].foreign && p.turns[0].uuid == "" {
+				ended = p.turns[0]
+				p.turns = p.turns[1:]
+				p.lastUsed = time.Now()
+			}
+			left := len(p.turns)
 			p.mu.Unlock()
+			if ended != nil {
+				m.idled(p, left)
+			}
 			continue
 		}
 		// Output with no turn behind it (a background subagent's tail) is dropped.
@@ -1101,6 +1167,9 @@ func (m *Manager) finishLifecycle(p *process, uuid, state string) {
 		}
 		p.lastUsed = time.Now()
 		p.mu.Unlock()
+		if idx < 0 {
+			m.turnHook(p, true)
+		}
 		return
 	}
 	if idx < 0 || !isTerminalLifecycle(state) {
@@ -1109,11 +1178,13 @@ func (m *Manager) finishLifecycle(p *process, uuid, state string) {
 	}
 	req := p.turns[idx]
 	p.turns = append(p.turns[:idx], p.turns[idx+1:]...)
+	left := len(p.turns)
 	p.lastUsed = time.Now()
 	p.mu.Unlock()
 	if !req.foreign {
 		req.finish(terminalResult(req, state))
 	}
+	m.idled(p, left)
 }
 
 // Claude emits exactly one terminal state per command. discarded: the session
@@ -1144,7 +1215,7 @@ func terminalResult(req *turnRequest, state string) Result {
 // cancelUnlessAnswered drops head after interruptGrace if it is still the head.
 // An interrupt only answers a running turn; one that threw sends no terminal
 // frame at all.
-func cancelUnlessAnswered(p *process, head *turnRequest) {
+func (m *Manager) cancelUnlessAnswered(p *process, head *turnRequest) {
 	time.AfterFunc(interruptGrace, func() {
 		p.mu.Lock()
 		if len(p.turns) == 0 || p.turns[0] != head {
@@ -1152,12 +1223,14 @@ func cancelUnlessAnswered(p *process, head *turnRequest) {
 			return
 		}
 		p.turns = p.turns[1:]
+		left := len(p.turns)
 		p.lastUsed = time.Now()
 		p.mu.Unlock()
 		p.logger.Warn("interrupt unanswered; turn dropped", "foreign", head.foreign)
 		if !head.foreign {
 			head.finish(terminalResult(head, "cancelled"))
 		}
+		m.idled(p, left)
 	})
 }
 
@@ -1391,6 +1464,9 @@ func (m *Manager) died(p *process, err error) {
 			req.finish(Result{IsError: true, Subtype: "process_exited"})
 		}
 	}
+	if len(turns) > 0 {
+		m.idled(p, 0)
+	}
 	if err != nil && !wasStopping {
 		p.logger.Warn("process exited", "err", err)
 	}
@@ -1404,7 +1480,7 @@ func (m *Manager) Interrupt(id string) error {
 	}
 	p.mu.Lock()
 	if len(p.turns) > 0 {
-		cancelUnlessAnswered(p, p.turns[0])
+		m.cancelUnlessAnswered(p, p.turns[0])
 	}
 	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

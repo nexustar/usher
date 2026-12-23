@@ -343,6 +343,16 @@ type Replier interface {
 	QuestionReply(questions []core.Question, answers map[string]string) string
 }
 
+// TurnWatcher is an optional runtime capability for turns a backend starts
+// on its own (Claude's task notifications, /loop, cron). Busy reports any turn
+// in flight. The SetTurnHook callback runs with running=true when such a turn
+// starts, and running=false when the worker has no turn left, whoever started
+// the last one.
+type TurnWatcher interface {
+	Busy(sessionID string) bool
+	SetTurnHook(func(sessionID string, running bool))
+}
+
 // Steerer is an optional runtime capability: text added to a session's
 // running turn, read by the model at its next step. Fails when no turn runs.
 type Steerer interface {

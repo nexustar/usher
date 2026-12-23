@@ -869,6 +869,7 @@ export async function showDetail(id) {
     clearDraft();
     growPrompt(promptEl); // shrink back; programmatic clear fires no input event
     renderAction();
+    let userNode = null;
     if (!queueing) {
       // Optimistic: show the user message immediately. The live bubble is
       // created by openEventStream on turn.started. Marked .optimistic so
@@ -876,7 +877,7 @@ export async function showDetail(id) {
       // canonical turn — same text, server timestamp.
       const el = document.getElementById('chat-scroll');
       if (el) el.querySelectorAll(':scope > .chat-loading').forEach(n => n.remove());
-      const userNode = appendChatMessage({ role: 'user', content: text });
+      userNode = appendChatMessage({ role: 'user', content: text });
       if (userNode) userNode.classList.add('optimistic');
       // Codex slash input may become an RPC operation or normalize /skill to
       // $skill. Pi's local metadata/compaction commands also create no canonical
@@ -907,6 +908,14 @@ export async function showDetail(id) {
         return;
       }
       if (queueing) return;
+      const { queued } = await res.json().catch(() => ({}));
+      if (queued) {
+        // Waiting behind a turn the backend started itself: the queue shows it.
+        if (userNode) userNode.remove();
+        actionPending = null;
+        renderAction();
+        return;
+      }
       sendAccepted = true;
       // Wait for the running lifecycle event; it may precede this response.
       if (sendLifecycleObserved) {
@@ -956,7 +965,11 @@ function renderQueuedSends(queued) {
   if (!box) return;
   const html = queued.map(q => `
     <div class="chat-message user queued">
-      <div class="content">${esc(q.text)}</div>
+      <div class="queued-body">
+        <div class="content">${esc(q.text)}</div>
+        ${q.send_now ? `<button type="button" class="queued-send-now" data-qid="${esc(q.id)}"
+          title="interrupt the reply and send this now">send now</button>` : ''}
+      </div>
       <button type="button" class="queued-retract" data-qid="${esc(q.id)}"
         title="take back" aria-label="take back queued message">✕</button>
     </div>`).join('');
@@ -978,6 +991,26 @@ function wireQueuedSends(id, promptEl) {
   const box = document.getElementById('queued-sends');
   if (!box) return;
   box.addEventListener('click', async (e) => {
+    const now = e.target.closest('.queued-send-now');
+    if (now && !now.disabled) {
+      // It stays queued until the interrupted reply ends, then goes out as
+      // the next turn and leaves the queue.
+      now.disabled = true;
+      now.textContent = 'sending…';
+      try {
+        const res = await fetch('/api/v1/sessions/' + encodeURIComponent(id) + '/queue/' +
+          encodeURIComponent(now.dataset.qid) + '/send', { method: 'POST' });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error?.message || ('HTTP ' + res.status));
+        }
+      } catch (err) {
+        now.disabled = false;
+        now.textContent = 'send now';
+        appendChatMessage({ role: 'error', content: 'send now failed: ' + err.message, ts: new Date().toISOString() });
+      }
+      return;
+    }
     const btn = e.target.closest('.queued-retract');
     if (!btn || btn.disabled) return;
     btn.disabled = true;

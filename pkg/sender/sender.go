@@ -674,6 +674,20 @@ func (s *Sender) Steer(ctx context.Context, sessionID, text string) error {
 	return s.app.Steer(ctx, sessionID, text)
 }
 
+var _ backend.TurnWatcher = (*Sender)(nil)
+
+// Busy reports a turn in flight, including one Claude started on its own.
+func (s *Sender) Busy(sessionID string) bool {
+	return s.claude != nil && s.claude.Busy(sessionID)
+}
+
+// SetTurnHook forwards to Claude, the backend that starts turns on its own.
+func (s *Sender) SetTurnHook(f func(sessionID string, running bool)) {
+	if s.claude != nil {
+		s.claude.SetTurnHook(f)
+	}
+}
+
 var _ backend.GoalResumer = (*Sender)(nil)
 
 // ResumeGoal restarts a goal the usage limit stopped; only Codex has them.

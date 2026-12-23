@@ -285,11 +285,16 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "text is required")
 		return
 	}
-	if err := s.Router.SendToSession(r.PathValue("id"), req.Text); err != nil {
+	id := r.PathValue("id")
+	if err := s.Router.SendToSession(id, req.Text); err != nil {
 		WriteError(w, ErrStatus(err), err.Error())
 		return
 	}
-	w.WriteHeader(http.StatusAccepted)
+	// Queued: the session was on a turn the client may not have seen start
+	// (one the backend began itself).
+	q := s.Router.QueuedSends(id)
+	queued := len(q) > 0 && q[len(q)-1].Text == req.Text
+	WriteJSON(w, http.StatusAccepted, map[string]bool{"queued": queued})
 }
 
 // InterruptResult is the body of POST /sessions/{id}/interrupt: the messages
@@ -327,6 +332,15 @@ func (s *Server) handleRetract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+// handleSendNow interrupts the running turn so a queued message goes next.
+func (s *Server) handleSendNow(w http.ResponseWriter, r *http.Request) {
+	if err := s.Router.SendQueuedNow(r.PathValue("id"), r.PathValue("qid")); err != nil {
+		WriteError(w, ErrStatus(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {

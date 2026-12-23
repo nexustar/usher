@@ -155,6 +155,11 @@ func New(d *discovery.Discovery, backends map[string]backendpkg.Backend, default
 		switches:       map[string]runtimeSwitch{},
 		composerCache:  map[composerCacheKey][]backendpkg.ComposerItem{},
 	}
+	for _, backend := range backends {
+		if w, ok := backend.Runtime.(backendpkg.TurnWatcher); ok {
+			w.SetTurnHook(r.backendTurn)
+		}
+	}
 	if meta != nil {
 		for _, backend := range backends {
 			if setter, ok := backend.Runtime.(backendpkg.SystemPrompter); ok {
@@ -1247,8 +1252,11 @@ func (r *Router) enqueueSend(id string, p pendingSend) error {
 	// pool next looks for one to evict.
 	go r.discovery.Complete(id)
 
+	// The backend may be on a turn of its own (a task notification): a prompt
+	// written now would be folded into it, so it waits like any other.
+	selfBusy := r.backendBusy(id)
 	r.sendMu.Lock()
-	if _, busy := r.activeSend[id]; busy || len(r.sendQueue[id]) > 0 {
+	if _, busy := r.activeSend[id]; busy || selfBusy || len(r.sendQueue[id]) > 0 {
 		if len(r.sendQueue[id]) >= maxQueuedSends {
 			r.sendMu.Unlock()
 			return ErrSendQueueFull
@@ -1284,8 +1292,9 @@ func (r *Router) QueuedSends(id string) []core.QueuedSend {
 
 func (r *Router) queuedLocked(id string) []core.QueuedSend {
 	out := []core.QueuedSend{}
-	for _, p := range r.sendQueue[id] {
-		out = append(out, core.QueuedSend{ID: p.id, Text: p.text})
+	for i, p := range r.sendQueue[id] {
+		// Only the head may jump in: the rest would overtake it.
+		out = append(out, core.QueuedSend{ID: p.id, Text: p.text, SendNow: p.typed && i == 0})
 	}
 	return out
 }
@@ -1324,6 +1333,32 @@ func (r *Router) RetractSend(id, qid string) (string, error) {
 		p.abort(errors.New("retracted before it was sent"))
 	}
 	return p.text, nil
+}
+
+// SendQueuedNow sends the message at the head of the queue now, like the
+// TUI's send now: it interrupts the running turn and the message goes next,
+// while the rest of the queue keeps waiting. Only a message the user typed
+// can jump in.
+func (r *Router) SendQueuedNow(id, qid string) error {
+	r.sendMu.Lock()
+	q := r.sendQueue[id]
+	if len(q) == 0 || q[0].id != qid || !q[0].typed {
+		r.sendMu.Unlock()
+		return ErrQueuedSendNotFound
+	}
+	tok := r.activeSend[id]
+	r.sendMu.Unlock()
+	slog.Debug("queued turn sent now", "session", id)
+	if tok != nil {
+		// Stop local collection; its release promotes the head.
+		tok.cancel()
+	}
+	if err := r.senderFor(id).Interrupt(id); err != nil {
+		slog.Warn("interrupt session turn", "session", id, "err", err)
+	}
+	// Nothing may have been running any more.
+	r.promoteNext(id)
+	return nil
 }
 
 // injectDirect pastes text without turn tracking (see the '!' note in
@@ -1568,34 +1603,46 @@ func (r *Router) releaseSend(sessionID string, tok *sendToken) {
 	// which end their first turn here without ever calling markSendIdle.
 	r.bumpForeignBaseLocked(sessionID)
 
-	// Promote the next queued send. runSend's event loop has ended, so the
-	// finished turn is fully published — the promoted send's pre() (relay
-	// subscription) can't see stale events.
-	var next *pendingSend
-	var nextTok *sendToken
-	var nextCtx context.Context
-	if _, busy := r.activeSend[sessionID]; !busy {
-		if q := r.sendQueue[sessionID]; len(q) > 0 {
-			n := q[0]
-			next = &n
-			if len(q) == 1 {
-				delete(r.sendQueue, sessionID)
-			} else {
-				r.sendQueue[sessionID] = q[1:]
-			}
-			r.publishQueueLocked(sessionID)
-			ctx, cancel := context.WithCancel(context.Background())
-			nextTok = &sendToken{cancel: cancel, started: time.Now()}
-			nextCtx = ctx
-			r.activeSend[sessionID] = nextTok
-		}
-	}
 	r.sendMu.Unlock()
 	tok.cancel()
+	// runSend's event loop has ended, so the finished turn is fully published —
+	// the promoted send's pre() (relay subscription) can't see stale events.
+	r.promoteNext(sessionID)
+}
 
-	if next == nil {
+// promoteNext starts the session's next queued send unless a turn is still in
+// flight: usher's own, or one the backend started itself, whose end calls
+// back here (backend.TurnWatcher).
+func (r *Router) promoteNext(sessionID string) {
+	if r.backendBusy(sessionID) {
+		// The backend went on past usher's turn (one it queued itself runs
+		// next). Its start was hidden behind that send, so tell viewers now.
+		r.sendMu.Lock()
+		_, ours := r.activeSend[sessionID]
+		r.sendMu.Unlock()
+		if !ours && r.broker != nil {
+			r.broker.Publish(broker.Event{SessionID: sessionID, Type: core.EventTurnActive})
+		}
 		return
 	}
+	r.sendMu.Lock()
+	q := r.sendQueue[sessionID]
+	if _, busy := r.activeSend[sessionID]; busy || len(q) == 0 {
+		r.sendMu.Unlock()
+		return
+	}
+	next := q[0]
+	if len(q) == 1 {
+		delete(r.sendQueue, sessionID)
+	} else {
+		r.sendQueue[sessionID] = q[1:]
+	}
+	r.publishQueueLocked(sessionID)
+	ctx, cancel := context.WithCancel(context.Background())
+	nextTok := &sendToken{cancel: cancel, started: time.Now()}
+	r.activeSend[sessionID] = nextTok
+	r.sendMu.Unlock()
+
 	sess, ok := r.discovery.Get(sessionID)
 	if !ok {
 		// Session vanished while this send was queued.
@@ -1609,7 +1656,33 @@ func (r *Router) releaseSend(sessionID string, tok *sendToken) {
 		next.pre()
 	}
 	slog.Debug("turn start", "session", sess.ID, "prompt_len", len(next.text))
-	r.startTurn(nextCtx, sess.ID, r.outgoing(sess.ID, *next), sess.Cwd, nextTok)
+	r.startTurn(ctx, sess.ID, r.outgoing(sess.ID, next), sess.Cwd, nextTok)
+}
+
+// backendTurn hears a turn the backend started itself, or its worker going
+// idle. Viewers learn of the first only from here: there is no usher send to
+// stream it. Idle also wakes the queue, since a cancelled usher turn may have
+// released its send before the backend let go.
+func (r *Router) backendTurn(id string, running bool) {
+	r.sendMu.Lock()
+	_, ours := r.activeSend[id]
+	r.sendMu.Unlock()
+	if !ours && r.broker != nil {
+		t := core.EventTurnIdle
+		if running {
+			t = core.EventTurnActive
+		}
+		r.broker.Publish(broker.Event{SessionID: id, Type: t})
+	}
+	if !running {
+		r.promoteNext(id)
+	}
+}
+
+// backendBusy reports a turn the backend runs that usher did not start.
+func (r *Router) backendBusy(id string) bool {
+	w, ok := r.senderFor(id).(backendpkg.TurnWatcher)
+	return ok && w.Busy(id)
 }
 
 // flushSendQueue drops every queued send for sessionID, calling each abort,
@@ -1673,23 +1746,30 @@ func (r *Router) CancelSend(sessionID string) ([]string, error) {
 			return nil, errors.New("no active send")
 		}
 		slog.Debug("foreign turn cancelled", "session", sessionID)
-		return nil, r.senderFor(sessionID).Interrupt(sessionID)
+		typed := r.flushTyped(sessionID)
+		return typed, r.senderFor(sessionID).Interrupt(sessionID)
 	}
 	slog.Debug("turn cancelled", "session", sessionID)
 	// Cancel means stop: drop queued follow-ups too, before cancelling the
 	// turn, so releaseSend finds nothing to promote.
-	typed := []string{}
-	for _, p := range r.flushSendQueue(sessionID, errors.New("cancelled")) {
-		if p.typed {
-			typed = append(typed, p.text)
-		}
-	}
+	typed := r.flushTyped(sessionID)
 	// Stop local collection before the best-effort interrupt RPC.
 	tok.cancel()
 	if err := r.senderFor(sessionID).Interrupt(sessionID); err != nil {
 		slog.Warn("interrupt session turn", "session", sessionID, "err", err)
 	}
 	return typed, nil
+}
+
+// flushTyped drops the queue for a cancel and returns what the user wrote.
+func (r *Router) flushTyped(sessionID string) []string {
+	typed := []string{}
+	for _, p := range r.flushSendQueue(sessionID, errors.New("cancelled")) {
+		if p.typed {
+			typed = append(typed, p.text)
+		}
+	}
+	return typed
 }
 
 // SubscribeSession seeds a mid-turn subscriber with the streamed text it

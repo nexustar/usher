@@ -9,6 +9,7 @@ package jsonl
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -431,6 +432,16 @@ func (a *Assembler) Feed(ev Event) (completed []core.Turn, part *core.TurnPart) 
 		}
 		return completed, nil
 	}
+	if ev.Type == "attachment" {
+		text := queuedPrompt(ev.Raw)
+		if text == "" {
+			return nil, nil
+		}
+		if t := a.Flush(); t != nil {
+			completed = append(completed, *t)
+		}
+		return append(completed, core.Turn{Role: "user", Content: text, Time: ev.Timestamp}), nil
+	}
 	if ev.Type != "user" && ev.Type != "assistant" {
 		return nil, nil
 	}
@@ -606,6 +617,45 @@ func (a *Assembler) retract(uuids []string) {
 		a.cur.Model = a.lastModel
 	}
 	a.cur.Parts = kept
+}
+
+// queuedPrompt returns the text of a prompt the user sent mid-turn. Claude
+// Code folds it into the next tool-result batch and records it only as a
+// queued_command attachment, never as a user line. Subagent hand-backs share
+// the mode and stay hidden.
+func queuedPrompt(raw json.RawMessage) string {
+	if !bytes.Contains(raw, []byte(`"queued_command"`)) {
+		return ""
+	}
+	var r struct {
+		Attachment struct {
+			Type        string          `json:"type"`
+			CommandMode string          `json:"commandMode"`
+			Prompt      json.RawMessage `json:"prompt"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.Attachment.Type != "queued_command" || r.Attachment.CommandMode != "prompt" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(r.Attachment.Prompt, &text) != nil {
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(r.Attachment.Prompt, &blocks)
+		var parts []string
+		for _, b := range blocks {
+			if b.Type == "text" && b.Text != "" {
+				parts = append(parts, b.Text)
+			}
+		}
+		text = strings.Join(parts, "\n")
+	}
+	if strings.HasPrefix(strings.TrimSpace(text), "<agent-message") {
+		return ""
+	}
+	return text
 }
 
 // compactTaskNotification rewrites Claude Code's self-injected

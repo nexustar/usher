@@ -616,6 +616,28 @@ func TestReadTurns_IsMetaInjectedInput(t *testing.T) {
 	}
 }
 
+func TestReadTurns_QueuedPromptMidTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-04-26T10:00:00.000Z","message":{"role":"user","content":"release it"}}`,
+		`{"type":"assistant","timestamp":"2026-04-26T10:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"retrying"}]}}`,
+		`{"type":"attachment","timestamp":"2026-04-26T10:00:02.000Z","attachment":{"type":"queued_command","prompt":[{"text":"also drop mac","type":"text"}],"commandMode":"prompt"}}`,
+		`{"type":"attachment","timestamp":"2026-04-26T10:00:02.500Z","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">\nreport</agent-message>","commandMode":"prompt"}}`,
+		`{"type":"attachment","timestamp":"2026-04-26T10:00:02.600Z","attachment":{"type":"queued_command","prompt":"<task-notification>x</task-notification>","commandMode":"task-notification"}}`,
+		`{"type":"assistant","timestamp":"2026-04-26T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	turns, _, err := ReadTurns(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 4 || turns[2].Role != "user" || turns[2].Content != "also drop mac" {
+		t.Fatalf("got %+v, want the queued prompt as turns[2]", turns)
+	}
+}
+
 // TestAssembler_MatchesReadTurns feeds the sample fixtures line-by-line
 // through an Assembler and checks the streamed view (completed turns + the
 // final flush, with every emitted part) reproduces exactly what ReadTurns
