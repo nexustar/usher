@@ -270,6 +270,12 @@ type Forker interface {
 	Fork(ctx context.Context, sessionID, path, afterID string) (newID, newPath string, err error)
 }
 
+// Deleter is an optional capability for backends that keep more of a session
+// than its transcript. Without one, deleting removes the file at path.
+type Deleter interface {
+	Delete(ctx context.Context, sessionID, path string) error
+}
+
 // Renamer writes a title to backend-native metadata. path is the transcript.
 type Renamer interface {
 	Rename(ctx context.Context, sessionID, path, title string) error
@@ -407,6 +413,7 @@ type Backend struct {
 	Transcript Transcript
 	Source     Source
 	Forker     Forker
+	Deleter    Deleter
 	Renamer    Renamer
 	Models     ModelProvider
 	Replier    Replier

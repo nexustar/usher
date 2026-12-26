@@ -27,6 +27,8 @@ func TestMain(m *testing.M) {
 	if root := os.Getenv(fakeAgentEnv); root != "" {
 		if len(os.Args) > 1 && os.Args[1] == "-p" {
 			fmt.Println(fakeUsage)
+		} else if len(os.Args) > 1 && os.Args[1] == "conversations" {
+			fakeClean(root, os.Args[2:])
 		} else {
 			fakeAgent(root)
 		}
@@ -45,6 +47,22 @@ var fakeConfig = []acp.ConfigOption{
 var fakeUsage = `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[` +
 	`{"id":"w","name":"Weekly","window":"weekly","remaining_fraction":0,"reset_time":"` +
 	time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339) + `"}]}]}}}`
+
+// fakeClean is `agy conversations clean --yes <id>`: like agy's, it matches id
+// prefixes and leaves the transcripts.
+func fakeClean(root string, args []string) {
+	if len(args) != 3 || args[0] != "clean" || args[1] != "--yes" {
+		os.Exit(2)
+	}
+	dbs, _ := filepath.Glob(filepath.Join(filepath.Dir(root), "conversations", args[2]+"*.db"))
+	for _, db := range dbs {
+		if b, _ := os.ReadFile(db); string(b) == "locked" {
+			fmt.Fprintln(os.Stderr, "Error: database is locked")
+			os.Exit(1)
+		}
+		_ = os.Remove(db)
+	}
+}
 
 // fakeAgent speaks just enough ACP: one conversation "c1". A prompt
 // containing "perm" asks permission first; "slow" waits for session/cancel;
@@ -596,5 +614,61 @@ func TestResumeRestoresEffort(t *testing.T) {
 	r.mu.Unlock()
 	if rt := w.runtime(); rt.Model != "m1" || rt.Effort != "low" {
 		t.Fatalf("runtime after resume = %+v", rt)
+	}
+}
+
+func TestDeleteRemovesWholeConversation(t *testing.T) {
+	r, root := testRuntime(t)
+	const id, other = "11111111-1111-4111-8111-111111111111", "11111111-1111-4111-8111-222222222222"
+	db := func(id string) string { return filepath.Join(filepath.Dir(root), "conversations", id+".db") }
+	exists := func(path string) bool { _, err := os.Stat(path); return err == nil }
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{id, other} {
+		write(db(id), "")
+		write(TranscriptPath(root, id), "{}\n")
+	}
+	ctx := context.Background()
+
+	for _, bad := range []string{"", "11111111", "..", "--older-than=0s"} {
+		if err := r.Delete(ctx, bad, ""); err == nil {
+			t.Errorf("Delete(%q) succeeded", bad)
+		}
+	}
+	if !exists(db(id)) || !exists(db(other)) || !exists(TranscriptPath(root, id)) {
+		t.Fatal("a rejected id deleted something")
+	}
+
+	// agy refusing keeps the transcript, so the session can be deleted again.
+	write(db(id), "locked")
+	if err := r.Delete(ctx, id, ""); err == nil || !strings.Contains(err.Error(), "database is locked") {
+		t.Fatalf("err = %v, want agy's own", err)
+	}
+	if !exists(TranscriptPath(root, id)) {
+		t.Fatal("transcript removed although agy kept the conversation")
+	}
+
+	write(db(id), "")
+	if err := r.Delete(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if exists(db(id)) || exists(filepath.Join(root, id)) {
+		t.Error("conversation left on disk")
+	}
+	if !exists(db(other)) || !exists(TranscriptPath(root, other)) {
+		t.Error("another conversation was deleted")
+	}
+
+	// Already cleaned in agy: only the transcript is left to remove.
+	write(TranscriptPath(root, id), "{}\n")
+	if err := r.Delete(ctx, id, ""); err != nil || exists(filepath.Join(root, id)) {
+		t.Errorf("leftover transcript: err = %v", err)
 	}
 }

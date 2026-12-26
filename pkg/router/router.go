@@ -1009,7 +1009,7 @@ func (r *Router) DeleteSession(id string) error {
 	// file is pulled out from under it.
 	r.stopLive(id)
 	r.closeTerminalIfLast(id)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := r.removeStored(id, path); err != nil {
 		return fmt.Errorf("delete session file: %w", err)
 	}
 	// Cascade to this session's read-only subagent transcripts so they don't
@@ -1022,6 +1022,17 @@ func (r *Router) DeleteSession(id string) error {
 	r.clearTurnError(id)
 	r.forgetUsageLimit(id)
 	slog.Info("session deleted", "session", id)
+	return nil
+}
+
+// removeStored deletes what the session's backend keeps on disk for it.
+func (r *Router) removeStored(id, path string) error {
+	if d := r.backends[r.backendOf(id)].Deleter; d != nil {
+		return d.Delete(context.Background(), id, path)
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	return nil
 }
 
@@ -1055,7 +1066,7 @@ func (r *Router) deleteSubagentTranscripts(parentID, rootPath string) {
 	collect(parentID)
 	for _, sub := range descendants {
 		if subPath, ok := r.discovery.Path(sub.ID); ok {
-			if err := os.Remove(subPath); err != nil && !os.IsNotExist(err) {
+			if err := r.removeStored(sub.ID, subPath); err != nil {
 				slog.Warn("delete subagent transcript", "session", parentID, "subagent", sub.ID, "err", err)
 			}
 		}

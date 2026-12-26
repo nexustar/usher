@@ -769,6 +769,43 @@ func TestDeleteSubagentTranscripts(t *testing.T) {
 	}
 }
 
+type testDeleter struct{ ids []string }
+
+func (d *testDeleter) Delete(_ context.Context, id, path string) error {
+	d.ids = append(d.ids, id)
+	return os.Remove(path)
+}
+
+// A backend with its own Deleter is asked for the session and each subagent.
+func TestRemoveStoredUsesDeleter(t *testing.T) {
+	root := t.TempDir()
+	rootPath := filepath.Join(root, "-tmp", "p1.jsonl")
+	subPath := filepath.Join(root, "-tmp", "p1", "subagents", "agent-aaa.jsonl")
+	if err := os.MkdirAll(filepath.Dir(subPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{rootPath, subPath} {
+		if err := os.WriteFile(p, []byte(claudeLog), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := discovery.NewMulti(nil, discovery.NewClaudeSource(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Upsert(rootPath)
+	d.Upsert(subPath)
+	del := &testDeleter{}
+	r := &Router{discovery: d, defaultBackend: "claude", backends: map[string]backend.Backend{"claude": {Deleter: del}}}
+	if err := r.removeStored("p1", rootPath); err != nil {
+		t.Fatal(err)
+	}
+	r.deleteSubagentTranscripts("p1", rootPath)
+	if want := []string{"p1", "p1::agent-aaa"}; !slices.Equal(del.ids, want) {
+		t.Fatalf("deleted %q, want %q", del.ids, want)
+	}
+}
+
 func TestDeleteSubagentTranscriptsRecursesCodexDescendants(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "2026", "07", "13")
