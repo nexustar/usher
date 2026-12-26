@@ -305,11 +305,26 @@ type modelsDocument struct {
 	Models []backend.Model `json:"models"`
 }
 
+// thinkingLevels mirrors pi's getSupportedThinkingLevels for a reasoning
+// model: null hides a level, and xhigh and max exist only where mapped.
+func thinkingLevels(mapped map[string]*string) []string {
+	var out []string
+	for _, level := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		value, ok := mapped[level]
+		if ok && value == nil || !ok && (level == "xhigh" || level == "max") {
+			continue
+		}
+		out = append(out, level)
+	}
+	return out
+}
+
 func modelsFromRPC(data json.RawMessage) ([]backend.Model, error) {
 	var payload struct {
 		Models []struct {
 			ID, Name, Provider string
 			Reasoning          bool
+			ThinkingLevelMap   map[string]*string
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
@@ -322,7 +337,7 @@ func modelsFromRPC(data json.RawMessage) ([]backend.Model, error) {
 		}
 		levels := []string(nil)
 		if model.Reasoning {
-			levels = []string{"off", "minimal", "low", "medium", "high", "xhigh"}
+			levels = thinkingLevels(model.ThinkingLevelMap)
 		}
 		name := model.Name
 		if name == "" {

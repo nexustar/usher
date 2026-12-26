@@ -70,6 +70,27 @@ func TestModelsFromRPC(t *testing.T) {
 	}
 }
 
+func TestModelsFromRPCThinkingLevels(t *testing.T) {
+	raw := []byte(`{"models":[
+		{"provider":"p","id":"plain","reasoning":true},
+		{"provider":"p","id":"mapped","reasoning":true,"thinkingLevelMap":{"off":null,"minimal":null,"low":"low","xhigh":"xhigh","max":"max"}},
+		{"provider":"p","id":"none","reasoning":false}
+	]}`)
+	got, err := modelsFromRPC(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]string{
+		{"off", "minimal", "low", "medium", "high"},
+		{"low", "medium", "high", "xhigh", "max"},
+		nil,
+	} {
+		if !reflect.DeepEqual(got[i].ThinkingLevels, want) {
+			t.Errorf("%s levels = %v, want %v", got[i].ID, got[i].ThinkingLevels, want)
+		}
+	}
+}
+
 func TestComposerItemsFromRPC(t *testing.T) {
 	raw := []byte(`{"commands":[
 		{"name":"deploy","description":"Deploy the app","source":"extension"},
