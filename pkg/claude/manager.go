@@ -509,7 +509,12 @@ func waitForInitialization(ctx context.Context, p *process) error {
 }
 
 func (m *Manager) initializeProcess(ctx context.Context, p *process) error {
-	if _, err := m.controlRequest(ctx, p, map[string]any{"subtype": "initialize", "hooks": nil}); err != nil {
+	request := map[string]any{"subtype": "initialize", "hooks": nil}
+	if m.interactions != nil {
+		// Auto mode otherwise refuses calls its safety check cannot reach.
+		request["askWhenAutoModeCannotCheck"] = true
+	}
+	if _, err := m.controlRequest(ctx, p, request); err != nil {
 		return err
 	}
 	_, err := waitForCommands(ctx, p)
@@ -1250,6 +1255,7 @@ func (m *Manager) handleControlRequest(p *process, raw []byte) {
 			PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 			DecisionReason        string            `json:"decision_reason"`
 			SuppressAlwaysAllow   bool              `json:"suppress_always_allow_rule"`
+			AutoModeUnchecked     bool              `json:"auto_mode_unchecked"`
 		} `json:"request"`
 	}
 	if json.Unmarshal(raw, &msg) != nil || msg.RequestID == "" {
@@ -1279,6 +1285,11 @@ func (m *Manager) handleControlRequest(p *process, raw []byte) {
 			Preview:     jsonl.ToolPreview(msg.Request.ToolName, msg.Request.Input),
 			Reason:      ansiEscape.ReplaceAllString(msg.Request.DecisionReason, ""),
 			AllowAlways: !msg.Request.SuppressAlwaysAllow && hasAllowSuggestion(msg.Request.PermissionSuggestions),
+		}
+		if msg.Request.AutoModeUnchecked {
+			// Claude drops any rule sent back with an allow here.
+			req.AllowAlways = false
+			req.Reason = strings.TrimSpace(autoUncheckedReason + " " + req.Reason)
 		}
 		if msg.Request.ToolName == exitPlanModeTool {
 			req.Kind, req.AllowAlways = interaction.KindPlan, false
@@ -1420,6 +1431,9 @@ func (m *Manager) writeControlError(p *process, requestID, message string) {
 
 // exitPlanModeTool asks to leave plan mode with the plan it carries.
 const exitPlanModeTool = "ExitPlanMode"
+
+// autoUncheckedReason leads the reason of a call auto mode could not check.
+const autoUncheckedReason = "Auto mode's safety check did not run for this call."
 
 // ansiEscape matches the CSI and OSC sequences decision_reason may carry.
 var ansiEscape = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)

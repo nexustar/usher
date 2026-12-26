@@ -348,6 +348,38 @@ func TestCanUseToolControlRequest(t *testing.T) {
 	}
 }
 
+func TestUncheckedAutoModeCallGoesToUser(t *testing.T) {
+	h := interaction.New()
+	m := New("", "", "", nil, 2, h, nil)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	p := &process{id: "sid", cwd: "/work", in: w}
+	m.handleControlRequest(p, []byte(`{
+		"type":"control_request","request_id":"req-1","request":{
+			"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tool-1",
+			"input":{"command":"make"},"auto_mode_unchecked":true,"decision_reason":"No verdict.",
+			"permission_suggestions":[{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash"}]}]
+		}}`))
+	deadline := time.Now().Add(time.Second)
+	for len(h.List()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	pending := h.List()
+	if len(pending) != 1 || pending[0].AllowAlways || pending[0].Reason != autoUncheckedReason+" No verdict." {
+		t.Fatalf("pending = %+v", pending)
+	}
+	if err := h.Respond(pending[0].ID, interaction.Response{Behavior: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readControlResponse(t, r, "req-1"); got["behavior"] != "allow" || got["updatedPermissions"] != nil {
+		t.Fatalf("decision = %#v", got)
+	}
+}
+
 // readControlResponse returns the next control_response's inner response.
 func readControlResponse(t *testing.T, r *os.File, requestID string) map[string]any {
 	t.Helper()

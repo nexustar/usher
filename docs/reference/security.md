@@ -84,7 +84,7 @@ one on the default agent to start new sessions elsewhere:
 An approval changes who answers, not what the agent may do: Codex's sandbox stays
 what its config and flags make it. Claude switches at once, Codex from its
 next turn. `bypassPermissions` is never used: Claude cannot enter it after
-spawn.
+spawn. Where Claude's `auto` cannot check a call, it asks you.
 
 ## What usher protects against
 
