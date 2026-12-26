@@ -368,7 +368,7 @@ func assemble(ctx context.Context, o Options) (*Server, error) {
 		updateSpecs = append(updateSpecs, agentupdate.Agy(o.AgyCmd))
 		add("agy", backend.Backend{
 			CLI: o.AgyCmd, Runtime: agyRuntime, Transcript: agy.Transcript{}, Source: agy.NewSource(dir, agyIndex),
-			Models: agyModels, Replier: agy.Transcript{},
+			Forker: agyRuntime, Models: agyModels, Replier: agy.Transcript{},
 		})
 		logger.Info("agy backend enabled", "sessions_dir", dir)
 		checkCLI("agy", o.AgyCmd, o.ReadOnly, logger)

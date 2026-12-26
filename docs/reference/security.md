@@ -78,13 +78,14 @@ one on the default agent to start new sessions elsewhere:
 | Approval | Claude | Codex | pi | agy |
 |---|---|---|---|---|
 | `ask` | you, in `default` | you | you | you |
-| `auto` | its classifier, in `auto` | its `auto_review` reviewer | — | — |
+| `auto` | its classifier, in `auto` | its `auto_review` reviewer | — | its reviewer, in `auto` |
 | `full` | usher allows each one | usher allows each one | usher allows each one | usher allows each one |
 
 An approval changes who answers, not what the agent may do: Codex's sandbox stays
-what its config and flags make it. Claude switches at once, Codex from its
-next turn. `bypassPermissions` is never used: Claude cannot enter it after
-spawn. Where Claude's `auto` cannot check a call, it asks you.
+what its config and flags make it. The exception is agy's `auto`, which also runs
+commands in agy's sandbox and asks before one leaves it. Claude and agy switch at
+once, Codex from its next turn. `bypassPermissions` is never used: Claude cannot
+enter it after spawn. Where Claude's `auto` cannot check a call, it asks you.
 
 ## What usher protects against
 

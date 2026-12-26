@@ -33,6 +33,13 @@ var (
 const (
 	optModel  = "model"
 	optEffort = "thought_level"
+	optMode   = "mode"
+)
+
+// Session modes usher switches between.
+const (
+	modeDefault = "default"
+	modeAuto    = "auto"
 )
 
 // Runtime owns one `agy acp` process per live conversation. ACP drives the
@@ -127,6 +134,17 @@ func (w *worker) runtime() core.SessionRuntime {
 		}
 	}
 	return rt
+}
+
+func (w *worker) option(id string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, o := range w.config {
+		if o.ID == id {
+			return o.CurrentValue
+		}
+	}
+	return ""
 }
 
 func (w *worker) askContext() context.Context {
@@ -328,7 +346,10 @@ func (r *Runtime) Start(ctx context.Context, req backend.StartRequest) (string, 
 	if r.interactions != nil {
 		r.interactions.SetApproval(id, req.Approval)
 	}
-	ch, err := r.startTurn(ctx, w, req.Prompt, true)
+	var ch <-chan backend.Event
+	if err = r.applyMode(ctx, w); err == nil {
+		ch, err = r.startTurn(ctx, w, req.Prompt, true)
+	}
 	if err != nil {
 		r.drop(id, w)
 		if r.interactions != nil {
@@ -345,16 +366,9 @@ func (r *Runtime) warm(ctx context.Context, id, cwd string) (*worker, error) {
 		return w, nil
 	}
 	if cwd == "" {
-		if e, ok := r.index.Get(id); ok {
-			cwd = e.Cwd
-		}
-	}
-	if cwd == "" {
-		if err := r.index.Refresh(ctx); err != nil {
+		var err error
+		if cwd, err = r.cwdOf(ctx, id); err != nil {
 			return nil, err
-		}
-		if e, ok := r.index.Get(id); ok {
-			cwd = e.Cwd
 		}
 	}
 	w, err := r.spawn(ctx, cwd, r.argsFor(id))
@@ -372,7 +386,24 @@ func (r *Runtime) warm(ctx context.Context, id, cwd string) (*worker, error) {
 		w.conn.Close(closeGrace)
 		return nil, err
 	}
+	// Once registered, so a concurrent SetApproval cannot be missed. Failing
+	// leaves agy asking, which is the safe side.
+	if err := r.applyMode(ctx, w); err != nil {
+		w.logger.Warn("restore mode after resume", "err", err)
+	}
 	return w, nil
+}
+
+// cwdOf is the working directory agy lists for id, "" when it lists none.
+func (r *Runtime) cwdOf(ctx context.Context, id string) (string, error) {
+	if e, ok := r.index.Get(id); ok && e.Cwd != "" {
+		return e.Cwd, nil
+	}
+	if err := r.index.Refresh(ctx); err != nil {
+		return "", err
+	}
+	e, _ := r.index.Get(id)
+	return e.Cwd, nil
 }
 
 func (r *Runtime) Send(ctx context.Context, req backend.SendRequest) (<-chan backend.Event, error) {
@@ -461,14 +492,37 @@ func (r *Runtime) configure(ctx context.Context, w *worker, sw runtimeSwitch) er
 		if set.value == "" {
 			continue
 		}
-		var res acp.SetConfigOptionResult
-		if err := w.conn.Call(ctx, "session/set_config_option",
-			acp.SetConfigOptionParams{SessionID: w.id, ConfigID: set.id, Value: set.value}, &res); err != nil {
-			return fmt.Errorf("set %s: %w", set.id, err)
+		if err := w.setOption(ctx, set.id, set.value); err != nil {
+			return err
 		}
-		w.setConfig(res.ConfigOptions)
 	}
 	return nil
+}
+
+func (w *worker) setOption(ctx context.Context, id, value string) error {
+	var res acp.SetConfigOptionResult
+	if err := w.conn.Call(ctx, "session/set_config_option",
+		acp.SetConfigOptionParams{SessionID: w.id, ConfigID: id, Value: value}, &res); err != nil {
+		return fmt.Errorf("set %s: %w", id, err)
+	}
+	w.setConfig(res.ConfigOptions)
+	return nil
+}
+
+// applyMode puts a live worker in its session's approval. Only auto is
+// usher's to enter and leave: another mode the user's agy settings chose stays.
+func (r *Runtime) applyMode(ctx context.Context, w *worker) error {
+	if r.interactions == nil {
+		return nil
+	}
+	auto := r.interactions.Approval(w.id) == core.ApprovalAuto
+	if auto == (w.option(optMode) == modeAuto) {
+		return nil
+	}
+	if auto {
+		return w.setOption(ctx, optMode, modeAuto)
+	}
+	return w.setOption(ctx, optMode, modeDefault)
 }
 
 // turn is one usher turn. A steer sends another prompt into it, and agy then
@@ -758,8 +812,13 @@ func permissionRequest(p acp.RequestPermissionParams, cwd string) interaction.Re
 	if preview.ToolTarget == "" {
 		preview.ToolTarget = tc.Title
 	}
+	var sandbox struct{ BypassSandbox bool }
+	reason := ""
+	if json.Unmarshal(input, &sandbox) == nil && sandbox.BypassSandbox {
+		reason = "Runs outside agy's sandbox."
+	}
 	return interaction.Request{SessionID: p.SessionID, ToolUseID: tc.ToolCallID, Kind: interaction.KindPermission,
-		ToolName: name, ToolInput: input, Cwd: cwd, Preview: &preview, AllowAlways: always}
+		ToolName: name, ToolInput: input, Cwd: cwd, Preview: &preview, Reason: reason, AllowAlways: always}
 }
 
 func permissionAnswer(opts []acp.PermissionOption, d interaction.Response) acp.PermissionResult {
@@ -782,10 +841,23 @@ func permissionAnswer(opts []acp.PermissionOption, d interaction.Response) acp.P
 
 var _ backend.Approver = (*Runtime)(nil)
 
-// Approvals: agy asks through ACP, which usher either shows or allows.
-func (r *Runtime) Approvals() []string { return []string{core.ApprovalAsk, core.ApprovalFull} }
+// Approvals: agy asks through ACP, which usher either shows or allows; in
+// auto agy reviews calls itself and asks only about the rest.
+func (r *Runtime) Approvals() []string {
+	return []string{core.ApprovalAsk, core.ApprovalAuto, core.ApprovalFull}
+}
 
-func (r *Runtime) SetApproval(context.Context, string, string) error { return nil }
+// SetApproval applies a recorded approval to a live worker; a cold one starts
+// in it.
+func (r *Runtime) SetApproval(ctx context.Context, id, _ string) error {
+	r.mu.Lock()
+	w := r.workers[id]
+	r.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	return r.applyMode(ctx, w)
+}
 
 var _ backend.RuntimeSetter = (*Runtime)(nil)
 

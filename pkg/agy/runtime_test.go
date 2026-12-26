@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 var fakeConfig = []acp.ConfigOption{
 	{ID: optModel, CurrentValue: "m1", Options: []acp.ConfigValue{{Value: "m1", Name: "Model One"}}},
 	{ID: optEffort, CurrentValue: "high", Options: []acp.ConfigValue{{Value: "low"}, {Value: "high"}}},
+	{ID: optMode, CurrentValue: modeDefault, Options: []acp.ConfigValue{{Value: modeDefault}, {Value: modeAuto}}},
 }
 
 // fakeUsage answers `agy -p /usage --output-format json`.
@@ -54,12 +55,14 @@ func fakeAgent(root string) {
 	enc := json.NewEncoder(os.Stdout)
 	send := func(v any) { mu.Lock(); _ = enc.Encode(v); mu.Unlock() }
 	path := TranscriptPath(root, "c1")
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
 	step := 0
 	logStep := func(fields map[string]any) {
 		fields["step_index"], fields["created_at"] = step, time.Now().UTC().Format(time.RFC3339)
 		step++
 		b, _ := json.Marshal(fields)
+		// Not at startup: a process only listing conversations can outlive
+		// the test and would race its TempDir cleanup.
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
 		f, _ := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		_, _ = f.Write(append(b, '\n'))
 		_ = f.Close()
@@ -67,7 +70,7 @@ func fakeAgent(root string) {
 	replies := map[string]chan json.RawMessage{}
 	cancel := make(chan struct{}, 1)
 	steered := make(chan struct{}, 1)
-	effort := "high"
+	effort, mode := "high", modeDefault
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
@@ -106,9 +109,27 @@ func fakeAgent(root string) {
 			if p.ConfigID == optEffort {
 				effort = p.Value
 			}
+			if p.ConfigID == optMode {
+				mode = p.Value
+			}
 			opts := append([]acp.ConfigOption(nil), fakeConfig...)
-			opts[1].CurrentValue = effort
+			opts[1].CurrentValue, opts[2].CurrentValue = effort, mode
 			reply(map[string]any{"configOptions": opts})
+		case "session/fork":
+			var p struct {
+				SessionID string `json:"sessionId"`
+				Meta      struct {
+					Jetbrains struct {
+						Air struct {
+							Fork struct {
+								MessageID string `json:"messageId"`
+							} `json:"fork"`
+						} `json:"air"`
+					} `json:"jetbrains"`
+				} `json:"_meta"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			reply(map[string]any{"sessionId": p.SessionID + "-" + p.Meta.Jetbrains.Air.Fork.MessageID})
 		case "session/cancel":
 			cancel <- struct{}{}
 		case "session/prompt":
@@ -374,6 +395,87 @@ func TestPermissionMapping(t *testing.T) {
 	}
 	if got := permissionAnswer([]acp.PermissionOption{{OptionID: "x", Kind: "other"}}, interaction.Response{Behavior: "allow"}); got.Outcome.Outcome != "cancelled" {
 		t.Errorf("unknown options -> %+v", got)
+	}
+}
+
+func TestBypassSandboxSaysSo(t *testing.T) {
+	ev := permissionRequest(acp.RequestPermissionParams{ToolCall: acp.ToolCall{Name: "run_command",
+		Args: json.RawMessage(`{"BypassSandbox":true,"CommandLine":"make"}`)}}, "/")
+	if ev.Reason == "" || ev.Preview.ToolTarget != "make" {
+		t.Errorf("permission request = %+v", ev)
+	}
+}
+
+func liveMode(r *Runtime, id string) string {
+	r.mu.Lock()
+	w := r.workers[id]
+	r.mu.Unlock()
+	return w.option(optMode)
+}
+
+func TestApprovalSwitchesMode(t *testing.T) {
+	r, _ := testRuntime(t)
+	ctx, cwd := context.Background(), t.TempDir()
+	_, ch, err := r.Start(ctx, backend.StartRequest{Cwd: cwd, Prompt: "hi", Approval: core.ApprovalAuto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collect(t, ch)
+	if got := liveMode(r, "c1"); got != modeAuto {
+		t.Fatalf("mode after start = %q", got)
+	}
+	for _, c := range []struct{ approval, mode string }{
+		{core.ApprovalFull, modeDefault}, {core.ApprovalAuto, modeAuto}, {core.ApprovalAsk, modeDefault}, {core.ApprovalAuto, modeAuto},
+	} {
+		r.interactions.SetApproval("c1", c.approval)
+		if err := r.SetApproval(ctx, "c1", c.approval); err != nil {
+			t.Fatal(err)
+		}
+		if got := liveMode(r, "c1"); got != c.mode {
+			t.Fatalf("mode in %s = %q, want %q", c.approval, got, c.mode)
+		}
+	}
+	// A respawned worker starts in agy's default mode and is put back.
+	if err := r.Kill("c1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Resume(ctx, backend.ResumeRequest{SessionID: "c1", Cwd: cwd}); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveMode(r, "c1"); got != modeAuto {
+		t.Fatalf("mode after resume = %q", got)
+	}
+}
+
+func TestForkKeepsHistoryThroughTurn(t *testing.T) {
+	r, root := testRuntime(t)
+	r.index.Put("c1", t.TempDir())
+	step := func(n int, typ string) string { return fmt.Sprintf(`{"step_index":%d,"type":"%s"}`+"\n", n, typ) }
+	first := step(0, typeUserInput) + step(1, typeResponse) + step(2, typeToolOut) + step(3, typeResponse)
+	all := first + step(4, typeUserInput) + step(5, typeResponse)
+	path := TranscriptPath(root, "c1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(all), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for after, want := range map[string]string{"1": first, "3": first, "5": all} {
+		id, newPath, err := r.Fork(context.Background(), "c1", path, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != "c1-step-"+after || newPath != TranscriptPath(root, id) {
+			t.Errorf("fork at %s = %q, %q", after, id, newPath)
+		}
+		if got, _ := os.ReadFile(newPath); string(got) != want {
+			t.Errorf("fork at %s holds:\n%s", after, got)
+		}
+	}
+	for _, after := range []string{"", "9", "x"} {
+		if _, _, err := r.Fork(context.Background(), "c1", path, after); err == nil {
+			t.Errorf("forked at %q", after)
+		}
 	}
 }
 
