@@ -236,6 +236,28 @@ export function patchSession(id, fields) {
   });
 }
 
+// The last postOnce that got no answer.
+let unanswered = null;
+
+// postOnce POSTs JSON under an Idempotency-Key, so usher acts once however
+// often it is resent: a browser may do so by itself when the connection
+// drops. Repeating a call that got no answer reuses its key and so gets the
+// first one's result; `fresh` opts out, where a repeat may be meant.
+export async function postOnce(url, body, { fresh = false } = {}) {
+  const json = JSON.stringify(body);
+  let key = !fresh && unanswered?.url === url && unanswered.json === json ? unanswered.key : '';
+  // Not crypto.randomUUID: it is missing on plain HTTP.
+  if (!key) key = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('-');
+  if (!fresh) unanswered = { url, json, key };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: json,
+  });
+  if (unanswered?.key === key) unanswered = null;
+  return res;
+}
+
 // navigator.clipboard needs a secure context; plain-HTTP deployments (e.g. a
 // raw tailnet IP) fall back to execCommand. Both require a user gesture.
 export function copyText(s) {

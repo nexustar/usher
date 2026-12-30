@@ -6,7 +6,7 @@ import {
   setSuppressAppendScroll, setRoutedTargets, getLastSessions, recentCwds,
   isNearBottom, markViewing, setCurrentES,
   restoreDraft, clearDraft, growPrompt,
-  registerRefreshSubtitle, fetchBackends, patchSession, copyText,
+  registerRefreshSubtitle, fetchBackends, patchSession, postOnce, copyText,
   imeKey, backendName,
 } from './state.js';
 import {
@@ -616,11 +616,7 @@ export async function showNewSession(opts = {}) {
       // "ask" overrides an agent's approval the chosen backend lacks, which
       // updateApproval cleared.
       if (profile ? approval !== (profile.approval || '') : approval) request.approval = approval || 'ask';
-      const res = await fetch('/api/v1/sessions', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(request),
-      });
+      const res = await postOnce('/api/v1/sessions', request);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error?.message || ('HTTP ' + res.status));
       // Refresh sidebar so the new session shows up while its first stream
@@ -897,11 +893,7 @@ export async function showDetail(id) {
       renderAction();
     };
     try {
-      const res = await fetch('/api/v1/sessions/' + encodeURIComponent(id) + '/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
+      const res = await postOnce('/api/v1/sessions/' + encodeURIComponent(id) + '/messages', { text }, { fresh: true });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         failed('send failed: ' + (err.error?.message || ('HTTP ' + res.status)));
@@ -1313,13 +1305,9 @@ export async function showRouter(fresh) {
     if (!text || sendBtn.disabled) return;
     sendBtn.disabled = true;
     try {
-      const res = await fetch('/internal/router', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(catalog && backendEl.value
-          ? { initial_message: text, backend: backendEl.value, model: modelEl.value }
-          : { initial_message: text }),
-      });
+      const res = await postOnce('/internal/router', catalog && backendEl.value
+        ? { initial_message: text, backend: backendEl.value, model: modelEl.value }
+        : { initial_message: text });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error?.message || 'HTTP ' + res.status);
       if (catalog && backendEl.value) {
@@ -2159,11 +2147,8 @@ document.addEventListener('click', async (e) => {
   if (!btn || !currentDetailId) return;
   btn.disabled = true;
   try {
-    const res = await fetch('/api/v1/sessions/' + encodeURIComponent(currentDetailId) + '/fork', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ after_uuid: btn.dataset.uuid }),
-    });
+    const res = await postOnce('/api/v1/sessions/' + encodeURIComponent(currentDetailId) + '/fork',
+      { after_uuid: btn.dataset.uuid });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       appendChatMessage({ role: 'error', content: 'fork failed: ' + (err.error?.message || ('HTTP ' + res.status)), ts: new Date().toISOString() });

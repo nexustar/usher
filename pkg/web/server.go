@@ -176,9 +176,9 @@ func (s *Server) buildHandler() {
 	webMux.HandleFunc("GET /manifest.webmanifest", s.serveTemplated(staticRoot, "manifest.webmanifest", "application/manifest+json"))
 	webMux.Handle("GET /", staticHandler(staticRoot))
 
-	var apiHandler http.Handler = webMux
+	apiHandler := new(idempotency).middleware(webMux)
 	if s.readOnly {
-		apiHandler = readOnlyMiddleware(webMux)
+		apiHandler = readOnlyMiddleware(apiHandler)
 	}
 	s.mux = webMux
 	s.handler = s.hostGuard(contentSecurityPolicy(gzipMiddleware(crossOriginGuard(s.authMiddleware(apiHandler)))))

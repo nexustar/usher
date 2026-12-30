@@ -15,7 +15,7 @@
 // column is visible is left entirely to CSS — no viewport branching here, so
 // there is nothing to re-run on resize or rotate.
 
-import { esc, getLastSessions, recentCwds, fetchBackends, formatArgs, parseArgs, APPROVALS, copyText, backendName } from './state.js';
+import { esc, getLastSessions, recentCwds, fetchBackends, postOnce, formatArgs, parseArgs, APPROVALS, copyText, backendName } from './state.js';
 import { bindPushToggle } from './push.js';
 import { attachCwdPicker, icon } from './widgets.js';
 
@@ -1035,11 +1035,11 @@ function renderScheduleForm(task) {
       model: form.elements.model.value,
       prompt: form.elements.prompt.value,
     };
-    const response = await fetch(creating ? '/api/v1/schedules' : '/api/v1/schedules/' + encodeURIComponent(value.id), {
-      method: creating ? 'POST' : 'PUT',
+    const response = await (creating ? postOnce('/api/v1/schedules', payload) : fetch('/api/v1/schedules/' + encodeURIComponent(value.id), {
+      method: 'PUT',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(payload),
-    }).catch(error => ({ok: false, json: async () => ({error: {message: error.message}})}));
+    })).catch(error => ({ok: false, json: async () => ({error: {message: error.message}})}));
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       showError(body.error?.message || ('HTTP ' + response.status));
@@ -1072,7 +1072,7 @@ function renderScheduleForm(task) {
     const button = event.currentTarget;
     button.disabled = true;
     button.textContent = 'Starting…';
-    const response = await fetch('/api/v1/schedules/' + encodeURIComponent(value.id) + '/run', {method: 'POST'})
+    const response = await postOnce('/api/v1/schedules/' + encodeURIComponent(value.id) + '/run', {})
       .catch(error => ({ok: false, json: async () => ({error: {message: error.message}})}));
     const body = await response.json().catch(() => ({}));
     button.disabled = false;
